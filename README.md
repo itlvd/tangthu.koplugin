@@ -5,6 +5,8 @@
 - Không cần cài đặt gì thêm nếu KOReader đã có danh mục OPDS Tàng Thư: plugin tự dùng tài khoản đó.
 - Tự đồng bộ khi mở/đóng sách, khi ngừng lật trang, khi máy ngủ/thức và khi có Wi-Fi trở lại. Lúc mất mạng thì vị trí được xếp hàng đợi gửi sau.
 - Mỗi lần nhảy trang đều báo vị trí lấy từ đâu (chương, web hay máy nào) và có thể quay lại chỗ cũ.
+- Đồng bộ highlight và ghi chú hai chiều với trang web (KOReader 2024.04 trở lên, sách tải từ Tàng Thư).
+- **Thống kê đọc** ngay trên máy đọc và trên web, kể cả làm **màn hình ngủ** (xem bên dưới).
 - Khi đã đăng nhập, plugin tạm tắt "Progress sync" có sẵn (chỉ trong bộ nhớ) nếu nó trỏ cùng máy chủ Tàng Thư. Gỡ plugin thì Progress sync hoạt động lại như cũ.
 
 ## Cài đặt
@@ -36,6 +38,39 @@ Về sau App Store sẽ báo khi có bản mới.
 
 Nếu KOReader đã có danh mục OPDS Tàng Thư (có tên đăng nhập và mật khẩu), plugin tự đăng nhập ở lần mở sách đầu tiên.
 
-Nếu chưa, mở một cuốn sách rồi vào menu **Tàng Thư – đồng bộ vị trí đọc › Đăng nhập Tàng Thư…** và nhập địa chỉ trang, tên đăng nhập, mật khẩu OPDS (xem trong Cài đặt cá nhân trên web).
+Nếu chưa, vào menu **Công cụ › Tàng Thư › Đăng nhập Tàng Thư…** và nhập địa chỉ trang, tên đăng nhập, mật khẩu OPDS (xem trong Cài đặt cá nhân trên web).
 
 Các thao tác *Đồng bộ ngay*, *Gửi vị trí của máy này*, *Lấy vị trí mới nhất* cũng gán được vào cử chỉ (Gesture manager).
+
+## Thống kê đọc
+
+Menu **Công cụ › Tàng Thư › Thống kê đọc** (có cả khi đang đọc sách lẫn ở trình quản lý file). Số liệu lấy từ **Thống kê đọc có sẵn của KOReader** (Công cụ › Thống kê đọc phải đang bật), gộp với các máy đọc khác và thời gian đọc trên web Tàng Thư của cùng tài khoản. Trang web có cùng các số liệu này ở menu tài khoản › **Thống kê đọc**.
+
+Cửa sổ thống kê có các thẻ (vuốt trái/phải để chuyển, vuốt xuống để đóng):
+
+- **Tổng quan**: 7 ngày qua (biểu đồ, chạm để đổi thời gian ↔ số trang, so với 7 ngày trước), chuỗi ngày và chuỗi tuần đọc liên tiếp, năm nay, mục tiêu năm, thành tích, tổng cộng.
+- **Năm**: giờ đọc, số ngày đọc, số trang, sách đọc xong; biểu đồ 12 tháng (chạm một cột để xem sách đọc trong tháng); danh sách sách đã đọc và đã đọc xong.
+- **Lịch**: lịch tháng tô theo thời gian đọc mỗi ngày, khung đậm là chuỗi dài nhất; chuỗi hiện tại và dài nhất.
+- **Thói quen**: bản đồ nhiệt các tuần gần đây, giờ trong ngày và thứ trong tuần hay đọc nhất.
+- **Kỷ lục**: ngày đọc lâu nhất, nhiều trang nhất, chuỗi dài nhất, các mốc giờ đọc (1, 5, 10, 25, 50, 100… giờ).
+- **Sách**: sách đang đọc (hoặc đọc gần nhất): % đã đọc, tốc độ (trang/giờ), thời gian còn lại, ngày dự kiến đọc xong, chương này còn bao lâu, 14 ngày qua.
+- **Thành tích**: 45 thành tích (sách đọc xong, giờ đọc, số trang, chuỗi ngày, cú đêm, dậy sớm…), có ngày đạt và tiến độ của cái chưa đạt. Thành tích mới được báo khi đóng sách.
+- **Mục tiêu năm**: số cuốn muốn đọc xong trong năm, dùng chung với trang web.
+
+Một cuốn được tính là **đọc xong** khi đọc tới 99 % hoặc khi đặt trạng thái sách là *Đã đọc xong* trong KOReader.
+
+### Màn hình ngủ
+
+**Thống kê đọc › Màn hình ngủ › Dùng thống kê đọc làm màn hình ngủ**. Tắt mục này thì màn hình ngủ trước đó được dùng lại.
+
+- **Nội dung**: tổng quan, sách đang đọc, lịch đọc, thói quen, kỷ lục, hoặc ngẫu nhiên mỗi lần.
+- **Nền**: nền trắng (theo chế độ đêm), hoặc **ảnh bìa sách kèm thẻ thống kê** (% đã đọc, ngày dự kiến xong, hôm nay, 7 ngày, chuỗi, mục tiêu năm).
+- **Xem thử** để xem ngay mà không cần tắt máy.
+
+Thông điệp màn hình ngủ và cử chỉ mở khoá của KOReader vẫn hoạt động như bình thường. Nếu gỡ plugin khi đang dùng nó làm màn hình ngủ, hãy chọn lại màn hình ngủ khác trong Cài đặt › Màn hình › Màn hình ngủ.
+
+### Đồng bộ thống kê
+
+Thống kê của máy này được gửi lên Tàng Thư khi đóng sách và khi mở sách, đánh thức máy hoặc có Wi-Fi trở lại — chỉ khi Wi-Fi đang bật, plugin không tự bật Wi-Fi. Có thể tắt ở **Đồng bộ thống kê với web Tàng Thư**, hoặc gửi ngay bằng **Đồng bộ thống kê ngay**.
+
+Các thao tác *Thống kê đọc*, *Thống kê sách đang đọc* và *Thành tích đọc* cũng gán được vào cử chỉ.

@@ -8,10 +8,20 @@ adds what the built-in plugin lacks for Tàng Thư:
 
   * no setup when the Tàng Thư OPDS catalog is already in KOReader (the
     account is taken from it);
-  * automatic sync on open/close, page turns (after a pause), sleep/wake
-    and when Wi-Fi comes back, with an offline queue;
+  * automatic sync that spares the battery: while reading it only sends
+    (position and changed highlights, after a pause in page turns); the
+    latest position and highlights are fetched when a book is opened, the
+    device wakes up or Wi-Fi comes back. Queued while offline; Wi-Fi is
+    never turned on by the plugin itself;
   * jumps tell where the position comes from (chapter, web or device) and
-    can be undone.
+    can be undone;
+  * highlights and notes sync both ways with the website (KOReader 2024.04
+    or newer, reflowable books downloaded from Tàng Thư);
+  * reading statistics (tangthu_stats/): overview, year and months, reading
+    calendar and streaks, habits, records, achievements and the open book,
+    from KOReader's own statistics database merged with the reader's other
+    devices and the website; they can be the sleep screen (with the book
+    cover), and are sent to the website (koreader/STATS.md).
 
 While this plugin is signed in, the built-in Progress sync is switched off
 *in memory only* when it points at the same Tàng Thư server (or is not set
@@ -44,14 +54,21 @@ local T = require("ffi/util").template
 
 local TangThu = WidgetContainer:extend{
     name = "tangthu",
-    is_doc_only = true,
+    -- Also in the file manager: statistics and the sleep screen. Everything
+    -- about the open book checks self.ui.document.
+    is_doc_only = false,
     settings_file = DataStorage:getSettingsDir() .. "/tangthu.lua",
 }
+
+require("tangthu_stats/plugin").mixin(TangThu)
+local StatsSource = require("tangthu_stats/source")
 
 -- Push after this many seconds without a page turn.
 local PUSH_IDLE_DELAY = 20
 -- Network timeouts (block, total), like the built-in plugin: never hang the UI.
 local TIMEOUTS = { 3, 6 }
+-- A highlight sync carries every highlight of the book.
+local HIGHLIGHT_TIMEOUTS = { 5, 15 }
 
 local function info(text, timeout)
     UIManager:show(InfoMessage:new{ text = text, timeout = timeout })
@@ -85,6 +102,9 @@ function TangThu:init()
         silent_jump = true,
     })
     self.queue = self.settings_obj:readSetting("queue", {})
+    -- Per document: highlights as of the last sync, id -> { k = pos0|pos1,
+    -- n = note, c = color }.
+    self.highlight_base = self.settings_obj:readSetting("highlights", {})
     self.device_id = G_reader_settings:readSetting("device_id")
     if not self.device_id then
         self.device_id = self.settings.device_id or md5(tostring(os.time()) .. tostring(math.random()))
@@ -92,7 +112,9 @@ function TangThu:init()
         self:save()
     end
     self.last_page_turn = 0
-    self.push_task = function() self:push(false) end
+    self.push_task = function() self:pushChanges() end
+    self.open_task = function() self:syncAll() end
+    self:statsInit()
     self.ui.menu:registerToMainMenu(self)
     self:onDispatcherRegisterActions()
     -- The built-in plugin may already exist (plugins load in no fixed order).
@@ -102,6 +124,7 @@ end
 function TangThu:save()
     self.settings_obj:saveSetting("settings", self.settings)
     self.settings_obj:saveSetting("queue", self.queue)
+    self.settings_obj:saveSetting("highlights", self.highlight_base)
     self.settings_obj:flush()
 end
 
@@ -127,7 +150,7 @@ end
 
 function TangThu:takeOverKOSync()
     local kosync = self.ui.kosync
-    if not kosync or kosync._tangthu or not self:replacesKOSync() then return end
+    if not self.ui.document or not kosync or kosync._tangthu or not self:replacesKOSync() then return end
     kosync._tangthu = true
     -- Instance fields only: the plugin's class and its saved settings stay
     -- untouched, so nothing remains once this plugin is removed.
@@ -151,7 +174,7 @@ end
 
 -- Calls the kosync API. Returns the status code and the decoded body, or
 -- nil and an error message when the network failed.
-function TangThu:request(method, path, body, site, username, userkey)
+function TangThu:request(method, path, body, site, username, userkey, timeouts)
     site = site or self.settings.site
     local headers = {
         ["accept"] = "application/vnd.koreader.v1+json",
@@ -166,7 +189,8 @@ function TangThu:request(method, path, body, site, username, userkey)
         source = ltn12.source.string(data)
     end
     local sink = {}
-    socketutil:set_timeout(TIMEOUTS[1], TIMEOUTS[2])
+    timeouts = timeouts or TIMEOUTS
+    socketutil:set_timeout(timeouts[1], timeouts[2])
     local code, resp_headers, status = socket.skip(1, http.request{
         url = site .. "/kosync" .. path,
         method = method,
@@ -187,6 +211,7 @@ end
 -- ---- document -------------------------------------------------------------------
 
 function TangThu:digest()
+    if not self.ui.document then return nil end
     local doc = self.ui.doc_settings and self.ui.doc_settings:readSetting("partial_md5_checksum")
     if not doc and self.ui.document and self.ui.document.file then
         doc = util.partialMD5(self.ui.document.file)
@@ -303,6 +328,9 @@ end
 function TangThu:signOut()
     self.settings.site, self.settings.username, self.settings.userkey = nil, nil, nil
     self.queue = {}
+    self.highlight_base = {}
+    StatsSource.reset(true)
+    self.stats_unsupported = nil
     self:save()
     info("Đã đăng xuất. Progress sync có sẵn sẽ hoạt động lại từ lần mở sách sau.")
 end
@@ -426,10 +454,212 @@ function TangThu:pull(interactive)
     end
 end
 
+-- ---- highlights and notes ----------------------------------------------------------
+
+function TangThu:highlightsOn()
+    return self:signedIn() and self.settings.sync_highlights ~= false
+end
+
+-- The highlights of the open book, or nil when they cannot sync (PDF and
+-- other page documents, KOReader before annotations in 2024.04).
+function TangThu:highlights()
+    if not self.ui.document then return nil end
+    local annotation = self.ui.annotation
+    if self.ui.document.info.has_pages or not annotation or type(annotation.annotations) ~= "table" then
+        return nil
+    end
+    local list = {}
+    for _, a in ipairs(annotation.annotations) do
+        if a.drawer and type(a.pos0) == "string" and type(a.pos1) == "string" then
+            table.insert(list, a)
+        end
+    end
+    return list
+end
+
+local function highlightKey(a) return a.pos0 .. "|" .. a.pos1 end
+local function noteOf(v) return v ~= nil and v ~= "" and v or nil end
+local function squash(s) return (tostring(s or ""):gsub("%s+", "")) end
+
+-- Adds a highlight made on the website. It is skipped when the file does
+-- not hold that text there (a different edition of the book).
+function TangThu:addHighlight(r)
+    local doc = self.ui.document
+    if doc.isXPointerInDocument and not (doc:isXPointerInDocument(r.pos0) and doc:isXPointerInDocument(r.pos1)) then
+        return false
+    end
+    if doc.getTextFromXPointers then
+        local ok, text = pcall(doc.getTextFromXPointers, doc, r.pos0, r.pos1)
+        if ok and type(text) == "string" and squash(text) ~= squash(r.text) then
+            logger.warn("Tàng Thư: highlight text differs in this file, skipped", r.id)
+            return false
+        end
+    end
+    local note = noteOf(r.note)
+    local datetime = noteOf(r.datetime)
+    if not datetime and tonumber(r.created) and r.created > 0 then
+        datetime = os.date("%Y-%m-%d %H:%M:%S", math.floor(r.created / 1000))
+    end
+    local item = {
+        page = r.pos0, pos0 = r.pos0, pos1 = r.pos1, text = r.text, note = note, datetime = datetime,
+        drawer = noteOf(r.drawer) or "lighten", color = noteOf(r.color) or "yellow",
+    }
+    if self.ui.toc and self.ui.toc.getTocTitleByPage then
+        local ok, chapter = pcall(self.ui.toc.getTocTitleByPage, self.ui.toc, r.pos0)
+        if ok then item.chapter = chapter end
+    end
+    if doc.getEPubCFIRangeFromXPointers then
+        local ok, cfi = pcall(doc.getEPubCFIRangeFromXPointers, doc, r.pos0, r.pos1)
+        if ok then item.epubcfi = cfi end
+    end
+    local index = self.ui.annotation:addItem(item)
+    self.ui:handleEvent(Event:new("AnnotationsModified", { item, index_modified = index,
+        nb_highlights_added = note and 0 or 1, nb_notes_added = note and 1 or 0 }))
+    return true
+end
+
+-- Applies a note or color changed on the website.
+function TangThu:updateHighlight(a, r)
+    local note, color = noteOf(r.note), noteOf(r.color) or a.color
+    if a.note == note and a.color == color then return false end
+    local had_note = a.note ~= nil
+    a.note, a.color = note, color
+    local ev = { a, index_modified = self.ui.annotation:getItemIndex(a) }
+    if had_note ~= (note ~= nil) then
+        ev.nb_highlights_added, ev.nb_notes_added = note and -1 or 1, note and 1 or -1
+    end
+    self.ui:handleEvent(Event:new("AnnotationsModified", ev))
+    return true
+end
+
+function TangThu:removeHighlight(a)
+    local index = self.ui.annotation:getItemIndex(a)
+    if not index then return end
+    if self.ui.bookmark and self.ui.bookmark.removeItemByIndex then
+        self.ui.bookmark:removeItemByIndex(index)
+    else
+        table.remove(self.ui.annotation.annotations, index)
+    end
+end
+
+-- Syncs the highlights of the open book with the website. The server merges
+-- them and answers the book's highlights; apply = false (book closing) only
+-- sends what changed here and leaves the book as it is.
+function TangThu:syncHighlights(apply, interactive)
+    if not self:highlightsOn() or self.highlights_unsupported then return end
+    local list = self:highlights()
+    local doc = list and self:digest()
+    if not doc then return end
+    local base = self.highlight_base[doc] or {}
+    local id_of, synced, sent, changes = {}, {}, {}, false
+    for id, b in pairs(base) do
+        id_of[b.k] = id
+        table.insert(synced, id)
+    end
+    local by_key, sent_changed = {}, {}
+    for _, a in ipairs(list) do
+        local key = highlightKey(a)
+        by_key[key] = a
+        local id = id_of[key]
+        local b = id and base[id]
+        local changed = b == nil or b.n ~= (a.note or "") or b.c ~= (a.color or "")
+        changes = changes or changed
+        sent_changed[key] = changed
+        table.insert(sent, { id = id, pos0 = a.pos0, pos1 = a.pos1, text = a.text or "", note = a.note or "",
+            color = a.color or "", drawer = a.drawer, datetime = a.datetime, changed = changed or nil })
+    end
+    if not apply then
+        for _, b in pairs(base) do
+            if not by_key[b.k] then changes = true end -- deleted here
+        end
+        if not changes then return end
+    end
+    local code, body = self:request("PUT", "/tangthu/annotations", { document = doc, annotations = sent, synced = synced },
+        nil, nil, nil, HIGHLIGHT_TIMEOUTS)
+    if code == 404 and body.code == nil then
+        self.highlights_unsupported = true -- a server without highlight sync
+        return
+    end
+    if code ~= 200 or type(body.annotations) ~= "table" then
+        if interactive and code ~= 404 then
+            info(code and (body.message or T("Tàng Thư trả lỗi %1.", code)) or body)
+        end
+        return
+    end
+    local new_base, answered, redraw = {}, {}, false
+    for _, r in ipairs(body.annotations) do
+        if type(r) == "table" and type(r.id) == "string" and type(r.pos0) == "string" and type(r.pos1) == "string" then
+            local key = highlightKey(r)
+            answered[key] = true
+            local a = by_key[key]
+            if a and apply then
+                redraw = self:updateHighlight(a, r) or redraw
+                new_base[r.id] = { k = key, n = a.note or "", c = a.color or "" }
+            elseif a then
+                -- Not applied: what was sent is on the server now, but a
+                -- website change to an unchanged one stays pending.
+                local id = id_of[key]
+                if id == r.id and not sent_changed[key] then
+                    new_base[r.id] = base[id]
+                else
+                    new_base[r.id] = { k = key, n = a.note or "", c = a.color or "" }
+                end
+            elseif apply and self:addHighlight(r) then
+                new_base[r.id] = { k = key, n = r.note or "", c = noteOf(r.color) or "yellow" }
+                redraw = true
+            end
+        end
+    end
+    for id, b in pairs(base) do
+        if not answered[b.k] and by_key[b.k] then
+            if apply then
+                self:removeHighlight(by_key[b.k]) -- deleted on the website
+                redraw = true
+            else
+                new_base[id] = b
+            end
+        end
+    end
+    self.highlight_base[doc] = next(new_base) and new_base or nil
+    self:save()
+    if redraw then
+        UIManager:setDirty(self.view and self.view.dialog or self.ui, "ui")
+    end
+    if interactive then
+        Notification:notify(T("Đã đồng bộ %1 highlight với Tàng Thư.", #body.annotations))
+    end
+end
+
+-- ---- when to sync (battery) ----------------------------------------------------------
+-- Network use wakes the Wi-Fi radio, the main drain on an e-reader. So
+-- while reading the plugin only sends (pushChanges: after a pause in page
+-- turns, on close and on sleep); it fetches (syncAll) only when a book is
+-- opened, the device wakes up or Wi-Fi comes back. Nothing happens while
+-- Wi-Fi is off (positions are queued). The menu has manual push/pull.
+
+-- Full sync: queued and current position out, latest position and
+-- highlights in.
+function TangThu:syncAll()
+    if not NetworkMgr:isOnline() then return end
+    if self:active() then
+        self:push(false)
+        self:pull(false)
+    end
+    self:syncHighlights(true)
+    self:syncStats(true)
+end
+
+-- Sends what changed on this device; never fetches anything.
+function TangThu:pushChanges()
+    if self:active() then self:push(false) end
+    if self:highlightsOn() and NetworkMgr:isOnline() then self:syncHighlights(false) end
+end
+
 -- ---- events ----------------------------------------------------------------------
 
 function TangThu:onReaderReady()
     self:takeOverKOSync()
+    self:rememberBook()
     self.last_page_turn = 0
     self.last_pushed = self:position()
     if not self:signedIn() and not self.settings.opds_checked and NetworkMgr:isOnline() then
@@ -439,14 +669,12 @@ function TangThu:onReaderReady()
         UIManager:scheduleIn(2, function()
             if self:signInFromOPDS(true) then
                 Notification:notify(T("Tàng Thư: đồng bộ vị trí đọc đã bật (%1).", self.settings.username))
-                self:pull(false)
+                self:syncAll()
             end
         end)
         return
     end
-    if self:active() then
-        UIManager:scheduleIn(1, function() self:pull(false) end)
-    end
+    UIManager:scheduleIn(1, self.open_task)
 end
 
 function TangThu:onPageUpdate(page)
@@ -456,51 +684,62 @@ function TangThu:onPageUpdate(page)
     UIManager:scheduleIn(PUSH_IDLE_DELAY, self.push_task)
 end
 
-function TangThu:onCloseDocument()
+function TangThu:cancelTasks()
     UIManager:unschedule(self.push_task)
-    if self:active() then self:push(false) end
+    UIManager:unschedule(self.open_task)
+end
+
+function TangThu:onCloseDocument()
+    self:cancelTasks()
+    self:pushChanges()
+    self:rememberBook()
+    self:announceAchievements()
+    -- What was just read goes to the website (only when Wi-Fi is on).
+    self:syncStats(false)
 end
 
 function TangThu:onSuspend()
-    UIManager:unschedule(self.push_task)
-    if self:active() then self:push(false) end
+    self:cancelTasks()
+    self:pushChanges()
 end
 
 function TangThu:onResume()
-    if self:active() then
-        UIManager:scheduleIn(3, function() self:pull(false) end)
-    end
+    UIManager:scheduleIn(3, self.open_task)
 end
 
 function TangThu:onNetworkConnected()
-    if self:active() then
-        UIManager:scheduleIn(1, function() self:pull(false) end)
-    end
+    if not self:signedIn() then return end
+    UIManager:unschedule(self.open_task)
+    UIManager:scheduleIn(1, self.open_task)
 end
 
 function TangThu:onCloseWidget()
-    UIManager:unschedule(self.push_task)
+    self:cancelTasks()
 end
 
 function TangThu:onDispatcherRegisterActions()
     Dispatcher:registerAction("tangthu_sync", { category = "none", event = "TangThuSync", title = "Tàng Thư: đồng bộ vị trí đọc", reader = true })
-    Dispatcher:registerAction("tangthu_push", { category = "none", event = "TangThuPush", title = "Tàng Thư: gửi vị trí của máy này", reader = true })
-    Dispatcher:registerAction("tangthu_pull", { category = "none", event = "TangThuPull", title = "Tàng Thư: lấy vị trí mới nhất", reader = true })
+    Dispatcher:registerAction("tangthu_push", { category = "none", event = "TangThuPush", title = "Tàng Thư: gửi vị trí và highlight của máy này", reader = true })
+    Dispatcher:registerAction("tangthu_pull", { category = "none", event = "TangThuPull", title = "Tàng Thư: lấy vị trí và highlight mới nhất", reader = true })
+    self:registerStatsActions(Dispatcher)
 end
 
 function TangThu:onTangThuSync()
     self:push(false)
     self:pull(true)
+    NetworkMgr:runWhenOnline(function() self:syncHighlights(true, true) end)
     return true
 end
 
 function TangThu:onTangThuPush()
     self:push(true)
+    NetworkMgr:runWhenOnline(function() self:syncHighlights(false, true) end)
     return true
 end
 
 function TangThu:onTangThuPull()
     self:pull(true)
+    NetworkMgr:runWhenOnline(function() self:syncHighlights(true, true) end)
     return true
 end
 
@@ -508,7 +747,7 @@ end
 
 function TangThu:addToMainMenu(menu_items)
     menu_items.tangthu = {
-        text = "Tàng Thư – đồng bộ vị trí đọc",
+        text = "Tàng Thư",
         sorting_hint = "tools",
         sub_item_table_func = function() return self:menu() end,
     }
@@ -516,7 +755,13 @@ end
 
 function TangThu:menu()
     local signed = function() return self:signedIn() end
+    local reading = function() return self:signedIn() and self.ui.document ~= nil end
     return {
+        {
+            text = "Thống kê đọc",
+            sub_item_table_func = function() return self:statsMenu() end,
+            separator = true,
+        },
         {
             text_func = function()
                 if self:signedIn() then
@@ -540,22 +785,22 @@ function TangThu:menu()
         },
         {
             text = "Đồng bộ ngay",
-            enabled_func = signed,
+            enabled_func = reading,
             callback = function() self:onTangThuSync() end,
         },
         {
-            text = "Lấy vị trí mới nhất",
-            enabled_func = signed,
-            callback = function() self:pull(true) end,
+            text = "Lấy vị trí và highlight mới nhất",
+            enabled_func = reading,
+            callback = function() self:onTangThuPull() end,
         },
         {
-            text = "Gửi vị trí của máy này",
-            enabled_func = signed,
-            callback = function() self:push(true) end,
+            text = "Gửi vị trí và highlight của máy này",
+            enabled_func = reading,
+            callback = function() self:onTangThuPush() end,
         },
         {
             text = "Quay lại chỗ trước khi đồng bộ",
-            enabled_func = function() return self.before_jump ~= nil end,
+            enabled_func = function() return self.before_jump ~= nil and self.ui.document ~= nil end,
             callback = function()
                 local back = self.before_jump
                 self.before_jump = nil
@@ -572,6 +817,14 @@ function TangThu:menu()
             checked_func = function() return self.settings.auto_sync end,
             callback = function()
                 self.settings.auto_sync = not self.settings.auto_sync
+                self:save()
+            end,
+        },
+        {
+            text = "Đồng bộ highlight và ghi chú",
+            checked_func = function() return self.settings.sync_highlights ~= false end,
+            callback = function()
+                self.settings.sync_highlights = self.settings.sync_highlights == false
                 self:save()
             end,
         },

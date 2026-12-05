@@ -1,0 +1,536 @@
+--[[--
+Reading statistics inside the Tàng Thư plugin: the popups, the menu, the
+upload to the website and the sleep screen. Mixed into the plugin class by
+main.lua (TangThu methods), so it shares the account and the HTTP client.
+
+Sleep screen: "tangthu" is a sleep screen type of its own. Core's
+Screensaver resolves unknown types to nothing, so Screensaver.show is wrapped
+once: for our type it builds the statistics widget and hands it to core
+through the "readingprogress" path (the one the Statistics plugin uses), so
+core still does everything else (message, lock gesture, closing, delays).
+]]
+
+local DataStorage = require("datastorage")
+local Device = require("device")
+local NetworkMgr = require("ui/network/manager")
+local Notification = require("ui/widget/notification")
+local UIManager = require("ui/uimanager")
+local logger = require("logger")
+
+local Data = require("tangthu_stats/data")
+local Source = require("tangthu_stats/source")
+
+local SLEEP_TYPE = "tangthu"
+local STATS_TIMEOUTS = { 5, 30 }
+-- Other devices' rows are fetched at most this often (they change slowly).
+local FETCH_EVERY = 3600
+-- A full upload (rows deleted on this device disappear on the website too).
+local FULL_UPLOAD_EVERY = 30 * 86400
+
+local M = {}
+
+local function info(text, timeout)
+    UIManager:show(require("ui/widget/infomessage"):new{ text = text, timeout = timeout })
+end
+
+local function views() return require("tangthu_stats/views") end
+local function achievements() return require("tangthu_stats/achievements") end
+
+-- ---- sleep screen hook ------------------------------------------------------------------------
+
+local function patchScreensaver()
+    local ok, Screensaver = pcall(require, "ui/screensaver")
+    if not ok or type(Screensaver) ~= "table" or Screensaver._tangthu_patched then return end
+    Screensaver._tangthu_patched = true
+    local orig_show = Screensaver.show
+    Screensaver.show = function(ss, ...)
+        if ss.screensaver_type ~= SLEEP_TYPE then return orig_show(ss, ...) end
+        local plugin = ss.ui and ss.ui.tangthu
+        local widget
+        if plugin and plugin.statsSleepWidget then
+            local okw, w = pcall(plugin.statsSleepWidget, plugin)
+            if okw then widget = w else logger.warn("Tàng Thư: sleep screen not drawn", w) end
+        end
+        if not widget then
+            ss.screensaver_type = "disable"
+            return orig_show(ss, ...)
+        end
+        local real = rawget(ss.ui, "statistics")
+        ss.screensaver_type = "readingprogress"
+        ss.ui.statistics = { onShowReaderProgress = function() return widget end }
+        local okc, err = pcall(orig_show, ss, ...)
+        ss.ui.statistics = real
+        if not okc then error(err) end
+    end
+end
+M.patchScreensaver = patchScreensaver
+
+-- ---- methods mixed into the plugin ------------------------------------------------------------
+
+local P = {}
+
+function P:statsInit()
+    patchScreensaver()
+    self.settings.sleep_content = self.settings.sleep_content or "overview"
+    self.settings.sleep_background = self.settings.sleep_background or "white"
+end
+
+function P:statsSyncOn()
+    return self:signedIn() and self.settings.sync_stats ~= false and not self.stats_unsupported
+end
+
+function P:hasDocument()
+    return self.ui and self.ui.document ~= nil
+end
+
+-- Writes the running reading session to KOReader's statistics database.
+function P:flushReadingSession()
+    local st = self.ui and self.ui.statistics
+    if self:hasDocument() and st and st.insertDB then pcall(st.insertDB, st) end
+end
+
+-- The open document as the statistics see it (or nil).
+function P:liveBook()
+    if not self:hasDocument() then return nil end
+    local key = self:digest()
+    if not key then return nil end
+    local ok, progress, percent = pcall(self.position, self)
+    local pages = self.ui.document.getPageCount and self.ui.document:getPageCount() or 0
+    local props = self.ui.doc_props or {}
+    local live = { book = key:lower(), pages = pages, progress = ok and percent or 0 }
+    local chapter_left
+    if self.ui.toc and self.ui.toc.getChapterPagesLeft then
+        local okc, left = pcall(self.ui.toc.getChapterPagesLeft, self.ui.toc,
+            self.ui.getCurrentPage and self.ui:getCurrentPage() or nil, true)
+        if okc and tonumber(left) then chapter_left = tonumber(left) end
+    end
+    return { key = live.book, live = live, title = props.display_title or props.title, authors = props.authors,
+        chapter_left = chapter_left, file = self.ui.document.file }
+end
+
+-- Remembers the open book: the file manager's sleep screen shows it later.
+function P:rememberBook()
+    local b = self:liveBook()
+    if not b then return end
+    self.settings.last_book = { key = b.key, title = b.title, authors = b.authors, file = b.file,
+        pages = b.live.pages, progress = b.live.progress }
+    -- KOReader's book status "Finished" counts as finished.
+    local summary = self.ui.doc_settings and self.ui.doc_settings:readSetting("summary")
+    local done = type(summary) == "table" and summary.status == "complete"
+    Source.markFinished(b.key, done and os.time() or nil)
+    self:save()
+end
+
+-- Everything the views need. quick = no full rescan (sleep screen).
+function P:statsContext(quick)
+    self:flushReadingSession()
+    local c = Source.cache()
+    if not (quick and c.meta.scanned) then
+        Source.refresh()
+    else
+        local full_at = c.meta.full_at
+        c.meta.full_at = os.time() -- skip the weekly rescan now
+        Source.refresh()
+        c.meta.full_at = full_at
+    end
+    local book = self:liveBook()
+    if not book and self.settings.last_book then
+        local lb = self.settings.last_book
+        book = { key = lb.key, title = lb.title, authors = lb.authors, file = lb.file,
+            live = { pages = lb.pages, progress = lb.progress } }
+    end
+    local remote = c.remote or {}
+    if book and remote.aliases and remote.aliases[book.key] then book.key = remote.aliases[book.key] end
+    local merged = Source.merged(book and book.live and book.live.book and book.live or nil)
+    local goal = self.settings.goal and self.settings.goal.books or 0
+    local model = Data.build(merged, { today = os.date("%Y-%m-%d"), goal = goal })
+    if book and not model.books[book.key] and not model.book_days[book.key] then
+        model.books[book.key] = { book = book.key, title = book.title, authors = book.authors }
+    end
+    local items, summary = achievements().evaluate(model, goal)
+    self.settings.seen_achievements = self.settings.seen_achievements or {}
+    local ctx = {
+        model = model, achievements = items, summary = summary, book = book,
+        seen_achievements = self.settings.seen_achievements,
+    }
+    ctx.set_goal = function(window) self:goalDialog(window) end
+    ctx.reload = function(window)
+        Source.refresh(true)
+        local fresh = self:statsContext()
+        for k, v in pairs(fresh) do ctx[k] = v end
+        window:refresh()
+        Notification:notify("Đã tải lại số liệu thống kê.")
+    end
+    ctx.on_achievements_seen = function(unlocked)
+        for _, it in ipairs(unlocked) do self.settings.seen_achievements[it.def.id] = true end
+        self:save()
+    end
+    return ctx
+end
+
+function P:statsAvailable(interactive)
+    if Source.hasDb() then return true end
+    if interactive then
+        info("Chưa có số liệu đọc.\nHãy bật Thống kê đọc có sẵn của KOReader (Công cụ › Thống kê đọc › Bật), đọc vài trang rồi mở lại.")
+    end
+    return false
+end
+
+function P:showStats(tab)
+    if not self:statsAvailable(true) and not next(Source.cache().remote.days or {}) then return end
+    local ok, ctx = pcall(self.statsContext, self)
+    if not ok then
+        logger.warn("Tàng Thư: statistics failed", ctx)
+        info("Không đọc được số liệu thống kê.")
+        return
+    end
+    if tab == "achievements" then
+        views().showAchievements(ctx)
+        return
+    end
+    if tab == "book" and not ctx.book then tab = "overview" end
+    UIManager:show(views().StatsWindow:new{ ctx = ctx, tab = tab or "overview" })
+end
+
+function P:goalDialog(window)
+    local SpinWidget = require("ui/widget/spinwidget")
+    local current = self.settings.goal and self.settings.goal.books or 0
+    UIManager:show(SpinWidget:new{
+        title_text = "Mục tiêu đọc năm nay",
+        info_text = "Số cuốn sách muốn đọc xong trong năm (0 = không đặt). Mục tiêu được dùng chung với trang web Tàng Thư.",
+        value = current > 0 and current or 12, value_min = 0, value_max = 1000, value_step = 1, value_hold_step = 10,
+        unit = "cuốn", ok_text = "Lưu", cancel_text = "Huỷ",
+        callback = function(spin)
+            self.settings.goal = { books = spin.value, updated = os.time() }
+            self.settings.goal_dirty = true
+            self:save()
+            if window and window.ctx then
+                window.ctx.model.goal = spin.value
+                local items, summary = achievements().evaluate(window.ctx.model, spin.value)
+                window.ctx.achievements, window.ctx.summary = items, summary
+                window:refresh()
+            elseif window and window.refresh then
+                window.refresh()
+            end
+            if self:statsSyncOn() and NetworkMgr:isOnline() then self:syncStats(false) end
+        end,
+    })
+end
+
+-- Notifies achievements unlocked since the last check.
+function P:announceAchievements()
+    if not Source.hasDb() then return end
+    local ok, ctx = pcall(self.statsContext, self, true)
+    if not ok then return end
+    local known = self.settings.known_achievements
+    local fresh = {}
+    local now_known = {}
+    for _, it in ipairs(ctx.achievements) do
+        if it.unlocked then
+            now_known[it.def.id] = true
+            if known and not known[it.def.id] then fresh[#fresh + 1] = it.def.name end
+        end
+    end
+    self.settings.known_achievements = now_known
+    self:save()
+    if #fresh > 0 then
+        Notification:notify("Thành tích mới: " .. table.concat(fresh, ", "))
+    end
+end
+
+-- ---- upload / download -------------------------------------------------------------------------
+
+-- What the server sent, with only the expected types (KOReader's JSON decodes
+-- null to a function value, which must never reach a widget or the cache).
+local function str(v) return type(v) == "string" and v or nil end
+local function num(v) return type(v) == "number" and v or 0 end
+
+local function cleanRemote(resp, now)
+    local out = { days = {}, books = {}, aliases = {}, devices = {}, fetched_at = now }
+    for _, d in ipairs(type(resp.days) == "table" and resp.days or {}) do
+        if type(d) == "table" and str(d.date) and str(d.book) then
+            local hours
+            if type(d.hours) == "table" and #d.hours == 24 then
+                hours = {}
+                for i = 1, 24 do hours[i] = num(d.hours[i]) end
+            end
+            out.days[#out.days + 1] = { date = d.date, book = d.book, seconds = num(d.seconds), pages = num(d.pages),
+                hours = hours }
+        end
+    end
+    for _, b in ipairs(type(resp.books) == "table" and resp.books or {}) do
+        if type(b) == "table" and str(b.book) then
+            out.books[#out.books + 1] = { book = b.book, title = str(b.title), authors = str(b.authors),
+                series = str(b.series), pages = num(b.pages), progress = num(b.progress),
+                finished_at = num(b.finished_at), first_read = num(b.first_read), last_read = num(b.last_read) }
+        end
+    end
+    out.aliases = M.cleanAliases(resp.aliases)
+    for _, d in ipairs(type(resp.devices) == "table" and resp.devices or {}) do
+        if type(d) == "table" and str(d.id) then
+            out.devices[#out.devices + 1] = { id = d.id, name = str(d.name), last_sync = num(d.last_sync) }
+        end
+    end
+    return out
+end
+
+function M.cleanAliases(a)
+    local out = {}
+    if type(a) == "table" then
+        for k, v in pairs(a) do
+            if type(k) == "string" and type(v) == "string" then out[k] = v end
+        end
+    end
+    return out
+end
+
+--[[
+Sends this device's rows changed since the last upload (everything every 30
+days) and the reading goal; with fetch, also fetches the other devices' rows
+(at most once an hour unless forced). Never turns Wi-Fi on.
+]]
+function P:syncStats(fetch, interactive)
+    if not self:statsSyncOn() then
+        if interactive then info("Hãy đăng nhập Tàng Thư trước.") end
+        return
+    end
+    if not interactive and not NetworkMgr:isOnline() then return end
+    if Source.hasDb() then
+        self:flushReadingSession()
+        Source.refresh()
+    end
+    local c = Source.cache()
+    local now = os.time()
+    local meta = c.meta
+    local full = not meta.uploaded_full or now - meta.uploaded_full > FULL_UPLOAD_EVERY
+    local rows
+    if full then
+        rows = Source.localRows()
+    else
+        local since = meta.uploaded or 0
+        rows = Source.localRows(Data.localDate(since - 86400), since - 2 * 86400)
+    end
+    local goal = self.settings.goal
+    -- A full upload with no rows still clears what this device sent before
+    -- (statistics deleted in KOReader), but only when the database exists.
+    local send = #rows.days > 0 or #rows.books > 0 or self.settings.goal_dirty or (full and Source.hasDb())
+    local ok_sent = true
+    if send then
+        local body = { device_id = self.device_id, device = self:deviceName(), full = full and Source.hasDb() or false,
+            books = rows.books, days = rows.days }
+        if goal and goal.updated then body.goal = { books = goal.books, updated = goal.updated } end
+        local code, resp = self:request("PUT", "/tangthu/stats", body, nil, nil, nil, STATS_TIMEOUTS)
+        if code == 404 and resp.code == nil then
+            self.stats_unsupported = true
+            if interactive then info("Máy chủ Tàng Thư này chưa hỗ trợ đồng bộ thống kê.") end
+            return
+        end
+        if code ~= 200 then
+            ok_sent = false
+            if interactive then info(code and (resp.message or ("Tàng Thư trả lỗi " .. code .. ".")) or resp) end
+        else
+            meta.uploaded = meta.scanned or now
+            if full then meta.uploaded_full = now end
+            self.settings.goal_dirty = nil
+            c.remote.aliases = c.remote.aliases or {}
+            for k, v in pairs(M.cleanAliases(resp.aliases)) do c.remote.aliases[k] = v end
+            self:adoptGoal(resp.goal)
+            Source.save()
+            self:save()
+        end
+    end
+    if fetch and ok_sent and (interactive or now - (c.remote.fetched_at or 0) > FETCH_EVERY) then
+        local code, resp = self:request("GET", "/tangthu/stats?device_id=" .. self.device_id, nil, nil, nil, nil,
+            STATS_TIMEOUTS)
+        if code == 200 and type(resp.days) == "table" then
+            c.remote = cleanRemote(resp, now)
+            self:adoptGoal(resp.goal)
+            Source.save()
+            self:save()
+        elseif interactive then
+            info(code and (resp.message or ("Tàng Thư trả lỗi " .. code .. ".")) or resp)
+            return
+        end
+    end
+    if interactive then Notification:notify("Đã đồng bộ thống kê đọc với Tàng Thư.") end
+end
+
+function P:adoptGoal(g)
+    if type(g) ~= "table" or type(g.books) ~= "number" then return end
+    local mine = self.settings.goal
+    if self.settings.goal_dirty and mine and (mine.updated or 0) > (tonumber(g.updated) or 0) then return end
+    if not mine or (tonumber(g.updated) or 0) >= (mine.updated or 0) then
+        self.settings.goal = { books = tonumber(g.books), updated = tonumber(g.updated) or 0 }
+    end
+end
+
+-- ---- sleep screen -------------------------------------------------------------------------------
+
+function P:sleepOn()
+    return G_reader_settings:readSetting("screensaver_type") == SLEEP_TYPE
+end
+
+function P:setSleep(on)
+    if on then
+        local cur = G_reader_settings:readSetting("screensaver_type")
+        if cur ~= SLEEP_TYPE then self.settings.prev_screensaver = cur end
+        G_reader_settings:saveSetting("screensaver_type", SLEEP_TYPE)
+    else
+        G_reader_settings:saveSetting("screensaver_type", self.settings.prev_screensaver or "cover")
+    end
+    self:save()
+end
+
+function P:coverImage(book)
+    local bookinfo = self.ui and self.ui.bookinfo
+    if not bookinfo or not bookinfo.getCoverImage then return nil end
+    local file = book and book.file or G_reader_settings:readSetting("lastfile")
+    local doc = self:hasDocument() and self.ui.document or nil
+    if not doc and (not file or not require("libs/libkoreader-lfs").attributes(file, "mode")) then return nil end
+    local ok, image = pcall(bookinfo.getCoverImage, bookinfo, doc, file)
+    return ok and image or nil
+end
+
+-- The widget drawn as the sleep screen (called by the Screensaver hook).
+function P:statsSleepWidget()
+    local ctx = self:statsContext(true)
+    local bg = self.settings.sleep_background
+    local cover = bg == "cover" and self:coverImage(ctx.book) or nil
+    return views().sleepWidget(ctx, self.settings.sleep_content or "overview", cover and "cover" or "white", cover)
+end
+
+function P:previewSleep()
+    local ok, w = pcall(self.statsSleepWidget, self)
+    if not ok then
+        logger.warn("Tàng Thư: sleep preview failed", w)
+        info("Không vẽ được màn hình ngủ.")
+        return
+    end
+    local InputContainer = require("ui/widget/container/inputcontainer")
+    local GestureRange = require("ui/gesturerange")
+    local Geom = require("ui/geometry")
+    local Screen = Device.screen
+    local dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    local preview = InputContainer:new{ dimen = dimen, covers_fullscreen = true, w }
+    if Device:isTouchDevice() then
+        preview.ges_events.Tap = { GestureRange:new{ ges = "tap", range = dimen } }
+    end
+    if Device:hasKeys() then preview.key_events.Close = { { Device.input.group.Any } } end
+    preview.onTap = function() UIManager:close(preview, "full") return true end
+    preview.onClose = preview.onTap
+    UIManager:show(preview, "full")
+end
+
+-- ---- menu -----------------------------------------------------------------------------------------
+
+local SLEEP_CONTENTS = {
+    { "overview", "Tổng quan" }, { "book", "Sách đang đọc" }, { "calendar", "Lịch đọc" },
+    { "habits", "Thói quen" }, { "records", "Kỷ lục" }, { "random", "Ngẫu nhiên mỗi lần" },
+}
+local SLEEP_BACKGROUNDS = {
+    { "white", "Nền trắng (theo chế độ đêm)" }, { "cover", "Ảnh bìa sách + thẻ thống kê" },
+}
+
+function P:statsMenu()
+    local function radio(list, key)
+        local items = {}
+        for _, it in ipairs(list) do
+            items[#items + 1] = {
+                text = it[2], radio = true,
+                checked_func = function() return self.settings[key] == it[1] end,
+                callback = function() self.settings[key] = it[1]; self:save() end,
+            }
+        end
+        return items
+    end
+    return {
+        { text = "Tổng quan", callback = function() self:showStats("overview") end },
+        { text = "Năm và các tháng", callback = function() self:showStats("year") end },
+        { text = "Lịch đọc và chuỗi ngày", callback = function() self:showStats("calendar") end },
+        { text = "Thói quen đọc", callback = function() self:showStats("habits") end },
+        { text = "Kỷ lục", callback = function() self:showStats("records") end },
+        { text = "Thành tích", callback = function() self:showStats("achievements") end },
+        {
+            text_func = function()
+                return self:hasDocument() and "Sách đang đọc" or "Sách đọc gần nhất"
+            end,
+            enabled_func = function() return self:hasDocument() or self.settings.last_book ~= nil end,
+            callback = function() self:showStats("book") end,
+            separator = true,
+        },
+        {
+            text_func = function()
+                local g = self.settings.goal and self.settings.goal.books or 0
+                return g > 0 and ("Mục tiêu năm: " .. g .. " cuốn") or "Mục tiêu năm: chưa đặt"
+            end,
+            keep_menu_open = true,
+            callback = function(touchmenu)
+                self:goalDialog({ refresh = function() if touchmenu then touchmenu:updateItems() end end })
+            end,
+        },
+        {
+            text = "Màn hình ngủ",
+            sub_item_table = {
+                {
+                    text = "Dùng thống kê đọc làm màn hình ngủ",
+                    checked_func = function() return self:sleepOn() end,
+                    callback = function() self:setSleep(not self:sleepOn()) end,
+                    separator = true,
+                },
+                { text = "Nội dung", sub_item_table = radio(SLEEP_CONTENTS, "sleep_content") },
+                { text = "Nền", sub_item_table = radio(SLEEP_BACKGROUNDS, "sleep_background"), separator = true },
+                { text = "Xem thử", callback = function() self:previewSleep() end },
+            },
+        },
+        {
+            text = "Đồng bộ thống kê với web Tàng Thư",
+            checked_func = function() return self.settings.sync_stats ~= false end,
+            callback = function()
+                self.settings.sync_stats = self.settings.sync_stats == false
+                self:save()
+            end,
+        },
+        {
+            text = "Đồng bộ thống kê ngay",
+            enabled_func = function() return self:signedIn() end,
+            callback = function()
+                NetworkMgr:runWhenOnline(function() self:syncStats(true, true) end)
+            end,
+        },
+        {
+            text = "Đọc lại toàn bộ số liệu",
+            callback = function()
+                self:flushReadingSession()
+                if Source.refresh(true) then
+                    Source.cache().meta.uploaded_full = nil -- next upload sends everything
+                    Source.save()
+                    Notification:notify("Đã đọc lại số liệu thống kê.")
+                else
+                    self:statsAvailable(true)
+                end
+            end,
+        },
+    }
+end
+
+function P:registerStatsActions(Dispatcher)
+    Dispatcher:registerAction("tangthu_stats", { category = "none", event = "TangThuStats",
+        title = "Tàng Thư: thống kê đọc", general = true })
+    Dispatcher:registerAction("tangthu_stats_book", { category = "none", event = "TangThuStatsBook",
+        title = "Tàng Thư: thống kê sách đang đọc", reader = true })
+    Dispatcher:registerAction("tangthu_achievements", { category = "none", event = "TangThuAchievements",
+        title = "Tàng Thư: thành tích đọc", general = true })
+end
+
+function P:onTangThuStats() self:showStats("overview") return true end
+function P:onTangThuStatsBook() self:showStats("book") return true end
+function P:onTangThuAchievements() self:showStats("achievements") return true end
+
+function M.mixin(class)
+    for k, v in pairs(P) do class[k] = v end
+end
+
+M.SLEEP_TYPE = SLEEP_TYPE
+M.settings_dir = DataStorage:getSettingsDir()
+
+return M
