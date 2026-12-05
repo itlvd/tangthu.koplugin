@@ -1,0 +1,19 @@
+# Changelog
+
+Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
+
+## v1.2.0
+
+Thống kê đọc ngay trên máy đọc và trên web Tàng Thư (menu Công cụ › Tàng Thư › Thống kê đọc):
+
+- Tổng quan 7 ngày qua, chuỗi ngày và chuỗi tuần đọc liên tiếp, năm và 12 tháng, lịch đọc, thói quen (bản đồ nhiệt, giờ và thứ hay đọc), kỷ lục và các mốc giờ đọc.
+- Sách đang đọc: % đã đọc, tốc độ, thời gian còn lại, ngày dự kiến đọc xong, chương này còn bao lâu.
+- 45 thành tích và mục tiêu đọc năm (dùng chung với trang web).
+- Dùng thống kê làm màn hình ngủ, có thể đặt trên ảnh bìa sách.
+- Số liệu gộp từ mọi máy đọc và trang web của cùng tài khoản; dùng được cả ở trình quản lý file.
+
+Cần bật Thống kê đọc có sẵn của KOReader. Cài qua App Store (tìm "tangthu") hoặc giải nén tangthu.koplugin.zip vào koreader/plugins/.
+
+## v1.0.0
+
+Bản đầu tiên: đồng bộ vị trí đọc giữa KOReader và Tàng Thư. Cài qua App Store (tìm "tangthu") hoặc giải nén tangthu.koplugin.zip vào koreader/plugins/.
