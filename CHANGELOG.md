@@ -2,6 +2,12 @@
 
 Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
 
+## v1.2.2
+
+- Đặt **Đồng bộ Tàng Thư** và menu **Tàng Thư** lên đầu tab Công cụ (cả khi đọc sách lẫn ngoài thư viện; tôn trọng file `*_menu_order.lua` nếu người dùng đã tự sắp xếp).
+- Bấm **Đồng bộ Tàng Thư** ở cấp ngoài để đồng bộ ngay mà không cần mở submenu; sắp xếp lại submenu đưa các thao tác đồng bộ và thống kê lên trên.
+- Thêm mục chọn nhanh **Cử chỉ đồng bộ Tàng Thư** ở cả *Cài đặt › Chạm và cử chỉ* và *Công cụ › Tàng Thư* (ghi trực tiếp vào Trình quản lý cử chỉ gốc của KOReader, hỏi xác nhận khi trùng cử chỉ), đồng thời mở rộng action `Tàng Thư: đồng bộ ngay` cho cả thư viện và khi đọc sách.
+
 ## v1.2.1
 
 - Đồng bộ chạy nền, có thông báo nhỏ giữa màn hình. Mặc định đồng bộ bằng tay.

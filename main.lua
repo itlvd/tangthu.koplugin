@@ -95,6 +95,104 @@ local function siteOf(url)
     return url
 end
 
+local SYNC_ACTION = "tangthu_sync"
+local SYNC_GESTURES = {
+    { "double_tap_top_right_corner", "Chạm đúp góc trên phải" },
+    { "double_tap_top_left_corner", "Chạm đúp góc trên trái" },
+    { "double_tap_bottom_right_corner", "Chạm đúp góc dưới phải" },
+    { "double_tap_bottom_left_corner", "Chạm đúp góc dưới trái" },
+    { "hold_top_right_corner", "Giữ góc trên phải" },
+    { "hold_top_left_corner", "Giữ góc trên trái" },
+    { "hold_bottom_right_corner", "Giữ góc dưới phải" },
+    { "hold_bottom_left_corner", "Giữ góc dưới trái" },
+}
+
+local function syncGestureLabel(id)
+    for _, it in ipairs(SYNC_GESTURES) do
+        if it[1] == id then return it[2] end
+    end
+    return nil
+end
+
+local function hasOtherGestureActions(entry)
+    if type(entry) ~= "table" then return false end
+    for k, v in pairs(entry) do
+        if k ~= SYNC_ACTION and k ~= "settings" and v then return true end
+    end
+    return false
+end
+
+local function clearSyncActionFromTable(tbl)
+    if type(tbl) ~= "table" then return end
+    for ges, entry in pairs(tbl) do
+        if type(entry) == "table" and entry[SYNC_ACTION] then
+            if hasOtherGestureActions(entry) then
+                entry[SYNC_ACTION] = nil
+                if type(entry.settings) == "table" and type(entry.settings.order) == "table" then
+                    for i = #entry.settings.order, 1, -1 do
+                        if entry.settings.order[i] == SYNC_ACTION then
+                            table.remove(entry.settings.order, i)
+                        end
+                    end
+                end
+            else
+                tbl[ges] = nil
+            end
+        end
+    end
+end
+
+local function customMenuOrderMentionsTangThu(ui_type)
+    if type(ui_type) ~= "string" then return false end
+    local path = DataStorage:getSettingsDir() .. "/" .. ui_type .. "_menu_order.lua"
+    local f = io.open(path, "r")
+    if not f then return false end
+    local content = f:read("*a")
+    f:close()
+    if type(content) ~= "string" then return false end
+    return content:match('["\']tangthu["\']') ~= nil or content:match('["\']tangthu_sync["\']') ~= nil
+end
+
+local function pinTangThuInTabs(tabs)
+    if type(tabs) ~= "table" then return tabs end
+    for _, tab in pairs(tabs) do
+        if type(tab) == "table" then
+            local pinned = {}
+            for i = #tab, 1, -1 do
+                local item = tab[i]
+                if type(item) == "table" and item._tangthu_pin then
+                    pinned[#pinned + 1] = item
+                    table.remove(tab, i)
+                end
+            end
+            if #pinned > 0 then
+                table.sort(pinned, function(a, b) return a._tangthu_pin < b._tangthu_pin end)
+                for i = #pinned, 1, -1 do
+                    table.insert(tab, 1, pinned[i])
+                end
+            end
+        end
+    end
+    return tabs
+end
+
+local function patchMenuSorter()
+    local ok, MenuSorter = pcall(require, "ui/menusorter")
+    if not ok or type(MenuSorter) ~= "table" or type(MenuSorter.mergeAndSort) ~= "function"
+            or MenuSorter._tangthu_patched then
+        return
+    end
+    MenuSorter._tangthu_patched = true
+    local orig = MenuSorter.mergeAndSort
+    MenuSorter.mergeAndSort = function(ms, ui_type, item_table, order, ...)
+        local tabs = orig(ms, ui_type, item_table, order, ...)
+        if not customMenuOrderMentionsTangThu(ui_type) then
+            pinTangThuInTabs(tabs)
+        end
+        return tabs
+    end
+end
+
 -- OPDS passwords ignore case, spaces and dashes; the key is md5 of the
 -- password as shown on the website.
 local function keyOf(password)
@@ -122,10 +220,12 @@ function TangThu:init()
     self.page_revision = 0
     self.open_task = function() self:syncAll() end
     self:statsInit()
+    patchMenuSorter()
     self.ui.menu:registerToMainMenu(self)
     self:onDispatcherRegisterActions()
     -- The built-in plugin may already exist (plugins load in no fixed order).
     self:takeOverKOSync()
+    self:applyPendingSyncGesture()
     if not self.ui.document and self:active() and next(self.queue) then
         UIManager:scheduleIn(1, self.open_task)
     end
@@ -837,7 +937,11 @@ function TangThu:sync(options)
             job.stats_plan = self:planStats(options.interactive, options.fetch_stats ~= false)
             if job.stats_plan and options.interactive then self:flushReadingSession() end
         end
-        if not next(payload) and not job.stats_plan then finish(); return end
+        if not next(payload) and not job.stats_plan then
+            if options.interactive and not self.suspended then toast("Đã đồng bộ với Tàng Thư.") end
+            finish()
+            return
+        end
         self:background(function()
             local scan
             if job.stats_plan then
@@ -892,6 +996,7 @@ end
 
 function TangThu:onReaderReady()
     self:takeOverKOSync()
+    self:applyPendingSyncGesture()
     self:rememberBook()
     self.document_digest = self:digest()
     self.document_session = {}
@@ -962,7 +1067,7 @@ function TangThu:onCloseWidget()
 end
 
 function TangThu:onDispatcherRegisterActions()
-    Dispatcher:registerAction("tangthu_sync", { category = "none", event = "TangThuSync", title = "Tàng Thư: đồng bộ vị trí đọc", reader = true })
+    Dispatcher:registerAction("tangthu_sync", { category = "none", event = "TangThuSync", title = "Tàng Thư: đồng bộ ngay", general = true })
     Dispatcher:registerAction("tangthu_push", { category = "none", event = "TangThuPush", title = "Tàng Thư: gửi vị trí và highlight của máy này", reader = true })
     Dispatcher:registerAction("tangthu_pull", { category = "none", event = "TangThuPull", title = "Tàng Thư: lấy vị trí và highlight mới nhất", reader = true })
     self:registerStatsActions(Dispatcher)
@@ -980,47 +1085,225 @@ function TangThu:onTangThuPull()
     return self:manualSync{ pull = true }
 end
 
+-- ---- quick sync gesture ------------------------------------------------------------
+
+function TangThu:isTouchDevice()
+    return not Device.isTouchDevice or Device:isTouchDevice()
+end
+
+function TangThu:gestureScopes()
+    if self.ui and self.ui.document then
+        return "gesture_reader", "gesture_fm"
+    end
+    return "gesture_fm", "gesture_reader"
+end
+
+function TangThu:gesturePlugin()
+    local g = self.ui and self.ui.gestures
+    if not g or type(g.gestures) ~= "table" then return nil end
+    local settings_data = g.settings_data or g.gestures_settings
+    if not settings_data or not settings_data.readSetting then return nil end
+    return g, settings_data
+end
+
+function TangThu:currentSyncGesture()
+    local g, settings_data = self:gesturePlugin()
+    local cur_tbl, other_tbl
+    if g then
+        local _, other_scope = self:gestureScopes()
+        cur_tbl = g.gestures
+        other_tbl = settings_data:readSetting(other_scope)
+    else
+        local ok, gs = pcall(LuaSettings.open, LuaSettings, DataStorage:getSettingsDir() .. "/gestures.lua")
+        if ok and gs then
+            local cur_scope, other_scope = self:gestureScopes()
+            cur_tbl = gs:readSetting(cur_scope)
+            other_tbl = gs:readSetting(other_scope)
+        end
+    end
+    local function findIn(tbl)
+        if type(tbl) ~= "table" then return nil end
+        for _, it in ipairs(SYNC_GESTURES) do
+            local entry = tbl[it[1]]
+            if type(entry) == "table" and entry[SYNC_ACTION] then return it[1] end
+        end
+        for ges, entry in pairs(tbl) do
+            if type(entry) == "table" and entry[SYNC_ACTION] then return ges end
+        end
+    end
+    return findIn(cur_tbl) or findIn(other_tbl)
+end
+
+function TangThu:syncGestureMenuTitle(prefix)
+    local cur = self:currentSyncGesture()
+    if not cur then return prefix .. ": Tắt" end
+    return prefix .. ": " .. (syncGestureLabel(cur) or "Tùy chỉnh")
+end
+
+function TangThu:writeSyncGesture(gesture_id, touchmenu)
+    local g, settings_data = self:gesturePlugin()
+    if not g then
+        info("Hãy bật plugin Gestures (Cài đặt › Chạm và cử chỉ) để dùng cử chỉ đồng bộ nhanh.")
+        return false
+    end
+    local cur_scope, other_scope = self:gestureScopes()
+    local cur_tbl = g.gestures
+    local other_tbl = settings_data:readSetting(other_scope)
+    clearSyncActionFromTable(cur_tbl)
+    if type(other_tbl) == "table" then
+        clearSyncActionFromTable(other_tbl)
+    end
+    if gesture_id then
+        cur_tbl[gesture_id] = { [SYNC_ACTION] = true }
+        if type(other_tbl) == "table" then
+            other_tbl[gesture_id] = { [SYNC_ACTION] = true }
+            self.settings.pending_sync_gesture = nil
+        else
+            -- Other view has not saved defaults yet; apply once it opens so we
+            -- never overwrite KOReader's built-in gesture defaults.
+            self.settings.pending_sync_gesture = { scope = other_scope, gesture = gesture_id }
+        end
+    else
+        self.settings.pending_sync_gesture = nil
+    end
+    self:save()
+    settings_data:saveSetting(cur_scope, cur_tbl)
+    if type(other_tbl) == "table" then
+        settings_data:saveSetting(other_scope, other_tbl)
+    end
+    g.updated = true
+    if settings_data.flush then settings_data:flush() end
+    if touchmenu and not self.closed then touchmenu:updateItems() end
+    if gesture_id then
+        toast("Đã đặt cử chỉ đồng bộ: " .. (syncGestureLabel(gesture_id) or gesture_id) .. ".")
+    else
+        toast("Đã tắt cử chỉ đồng bộ nhanh.")
+    end
+    return true
+end
+
+function TangThu:setSyncGesture(gesture_id, touchmenu)
+    local g, settings_data = self:gesturePlugin()
+    if not g then
+        info("Hãy bật plugin Gestures (Cài đặt › Chạm và cử chỉ) để dùng cử chỉ đồng bộ nhanh.")
+        return
+    end
+    if not gesture_id then
+        self:writeSyncGesture(nil, touchmenu)
+        return
+    end
+    local _, other_scope = self:gestureScopes()
+    local other_tbl = settings_data:readSetting(other_scope)
+    local conflict = hasOtherGestureActions(g.gestures[gesture_id])
+        or (type(other_tbl) == "table" and hasOtherGestureActions(other_tbl[gesture_id]))
+    if conflict then
+        local label = syncGestureLabel(gesture_id) or gesture_id
+        UIManager:show(ConfirmBox:new{
+            text = T("Cử chỉ \"%1\" đang được gán cho chức năng khác.\nThay bằng đồng bộ Tàng Thư?", label),
+            ok_text = "Thay thế",
+            ok_callback = function() self:writeSyncGesture(gesture_id, touchmenu) end,
+        })
+        return
+    end
+    self:writeSyncGesture(gesture_id, touchmenu)
+end
+
+function TangThu:applyPendingSyncGesture()
+    local pending_ges = self.settings and self.settings.pending_sync_gesture
+    if type(pending_ges) ~= "table" or not pending_ges.scope or not pending_ges.gesture then return end
+    local cur_scope = self:gestureScopes()
+    if pending_ges.scope ~= cur_scope then return end
+    local g, settings_data = self:gesturePlugin()
+    if not g then return end
+    local gesture_id = pending_ges.gesture
+    self.settings.pending_sync_gesture = nil
+    self:save()
+    if not hasOtherGestureActions(g.gestures[gesture_id]) then
+        clearSyncActionFromTable(g.gestures)
+        g.gestures[gesture_id] = { [SYNC_ACTION] = true }
+        settings_data:saveSetting(cur_scope, g.gestures)
+        g.updated = true
+        if settings_data.flush then settings_data:flush() end
+    end
+end
+
+function TangThu:syncGestureMenu()
+    local items = {
+        {
+            text = "Tắt",
+            radio = true,
+            keep_menu_open = true,
+            checked_func = function() return self:currentSyncGesture() == nil end,
+            callback = function(touchmenu) self:setSyncGesture(nil, touchmenu) end,
+            separator = true,
+        },
+    }
+    for i, it in ipairs(SYNC_GESTURES) do
+        local id, label = it[1], it[2]
+        items[#items + 1] = {
+            text = label,
+            radio = true,
+            keep_menu_open = true,
+            checked_func = function() return self:currentSyncGesture() == id end,
+            callback = function(touchmenu) self:setSyncGesture(id, touchmenu) end,
+            separator = i == 4 or i == #SYNC_GESTURES,
+        }
+    end
+    local cur = self:currentSyncGesture()
+    if cur and not syncGestureLabel(cur) then
+        items[#items + 1] = {
+            text = "Tùy chỉnh trong Trình quản lý cử chỉ",
+            radio = true,
+            checked_func = function()
+                local g = self:currentSyncGesture()
+                return g ~= nil and not syncGestureLabel(g)
+            end,
+            enabled_func = function() return false end,
+            separator = true,
+        }
+    end
+    items[#items + 1] = {
+        text = "Mẹo: gán mọi cử chỉ khác trong Trình quản lý cử chỉ (Tàng Thư: đồng bộ ngay)",
+        enabled_func = function() return false end,
+    }
+    return items
+end
+
 -- ---- menu ------------------------------------------------------------------------
 
 function TangThu:addToMainMenu(menu_items)
+    menu_items.tangthu_sync = {
+        text = "Đồng bộ Tàng Thư",
+        sorting_hint = "tools",
+        _tangthu_pin = 1,
+        callback = function()
+            if not self:signedIn() then
+                self:signInDialog()
+                return
+            end
+            self:onTangThuSync()
+        end,
+    }
     menu_items.tangthu = {
         text = "Tàng Thư",
         sorting_hint = "tools",
+        _tangthu_pin = 2,
+        separator = true,
         sub_item_table_func = function() return self:menu() end,
     }
+    if self:isTouchDevice() then
+        menu_items.tangthu_sync_gesture = {
+            text_func = function() return self:syncGestureMenuTitle("Cử chỉ đồng bộ Tàng Thư") end,
+            sorting_hint = "taps_and_gestures",
+            sub_item_table_func = function() return self:syncGestureMenu() end,
+        }
+    end
 end
 
 function TangThu:menu()
     local signed = function() return self:signedIn() end
     local reading = function() return self:signedIn() and self.ui.document ~= nil end
-    return {
-        {
-            text = "Thống kê đọc",
-            sub_item_table_func = function() return self:statsMenu() end,
-            separator = true,
-        },
-        {
-            text_func = function()
-                if self:signedIn() then
-                    return T("Tài khoản: %1 @ %2", self.settings.username, hostOf(self.settings.site))
-                end
-                return "Đăng nhập Tàng Thư…"
-            end,
-            keep_menu_open = true,
-            callback = function(touchmenu) self:signInDialog(touchmenu) end,
-        },
-        {
-            text = "Dùng tài khoản từ danh mục OPDS",
-            keep_menu_open = true,
-            callback = function(touchmenu)
-                NetworkMgr:runWhenConnected(function()
-                    self:signInFromOPDS(false, function()
-                        if not self.closed then touchmenu:updateItems() end
-                    end)
-                end)
-            end,
-            separator = true,
-        },
+    local items = {
         {
             text = "Đồng bộ ngay",
             enabled_func = signed,
@@ -1050,6 +1333,20 @@ function TangThu:menu()
             end,
             separator = true,
         },
+        {
+            text = "Thống kê đọc",
+            sub_item_table_func = function() return self:statsMenu() end,
+            separator = true,
+        },
+    }
+    if self:isTouchDevice() then
+        items[#items + 1] = {
+            text_func = function() return self:syncGestureMenuTitle("Cử chỉ đồng bộ nhanh") end,
+            sub_item_table_func = function() return self:syncGestureMenu() end,
+            separator = true,
+        }
+    end
+    for _, item in ipairs{
         {
             text = "Tự lấy về khi mở sách, bật máy hoặc có Wi-Fi",
             help_text = "Tắt (mặc định): chỉ đồng bộ khi bạn chọn \"Đồng bộ ngay\". Khi bật, plugin lấy dữ liệu ở chế độ nền sau khi có Wi-Fi.",
@@ -1095,6 +1392,27 @@ function TangThu:menu()
             separator = true,
         },
         {
+            text_func = function()
+                if self:signedIn() then
+                    return T("Tài khoản: %1 @ %2", self.settings.username, hostOf(self.settings.site))
+                end
+                return "Đăng nhập Tàng Thư…"
+            end,
+            keep_menu_open = true,
+            callback = function(touchmenu) self:signInDialog(touchmenu) end,
+        },
+        {
+            text = "Dùng tài khoản từ danh mục OPDS",
+            keep_menu_open = true,
+            callback = function(touchmenu)
+                NetworkMgr:runWhenConnected(function()
+                    self:signInFromOPDS(false, function()
+                        if not self.closed then touchmenu:updateItems() end
+                    end)
+                end)
+            end,
+        },
+        {
             text = "Đăng xuất",
             enabled_func = signed,
             keep_menu_open = true,
@@ -1109,7 +1427,10 @@ function TangThu:menu()
                 })
             end,
         },
-    }
+    } do
+        items[#items + 1] = item
+    end
+    return items
 end
 
 return TangThu

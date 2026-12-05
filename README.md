@@ -3,7 +3,7 @@
 Đồng bộ vị trí đọc giữa [KOReader](https://koreader.rocks), trang web Tàng Thư và các máy đọc khác.
 
 - Không cần cài đặt gì thêm nếu KOReader đã có danh mục OPDS Tàng Thư: plugin tự dùng tài khoản đó.
-- Mặc định đồng bộ bằng tay (menu Tàng Thư › Đồng bộ ngay hoặc gán cử chỉ). Việc gọi mạng chạy nền và có thông báo nhỏ giữa màn hình. Có thể bật riêng tự lấy về khi mở sách hoặc khi thức máy đã có kết nối, và tự gửi khi đóng sách. Lật trang và ngủ máy không gọi mạng. Vị trí được giữ lại nếu mất kết nối.
+- Mặc định đồng bộ bằng tay: nút **Đồng bộ Tàng Thư** và menu **Tàng Thư** được đặt ngay đầu tab Công cụ (1 lần bấm đồng bộ luôn), hoặc chọn nhanh cử chỉ đồng bộ (chạm đúp/giữ góc màn hình) trong **Cài đặt › Chạm và cử chỉ › Cử chỉ đồng bộ Tàng Thư** hay **Tàng Thư › Cử chỉ đồng bộ nhanh**. Việc gọi mạng chạy nền và có thông báo nhỏ giữa màn hình. Có thể bật riêng tự lấy về khi mở sách hoặc khi thức máy đã có kết nối, và tự gửi khi đóng sách. Lật trang và ngủ máy không gọi mạng. Vị trí được giữ lại nếu mất kết nối.
 - Mỗi lần nhảy trang đều báo vị trí lấy từ đâu (chương, web hay máy nào) và có thể quay lại chỗ cũ. Nếu bạn đã lật trang trong lúc chờ kết quả, plugin hỏi trước khi nhảy.
 - Đồng bộ highlight và ghi chú hai chiều với trang web (KOReader 2024.04 trở lên, sách tải từ Tàng Thư).
 - **Thống kê đọc** ngay trên máy đọc và trên web, kể cả làm **màn hình ngủ** (xem bên dưới).
@@ -38,9 +38,9 @@ Về sau App Store sẽ báo khi có bản mới.
 
 Nếu KOReader đã có danh mục OPDS Tàng Thư (có tên đăng nhập và mật khẩu), plugin tự đăng nhập ở lần mở sách đầu tiên.
 
-Nếu chưa, vào menu **Công cụ › Tàng Thư › Đăng nhập Tàng Thư…** và nhập địa chỉ trang, tên đăng nhập, mật khẩu OPDS (xem trong Cài đặt cá nhân trên web).
+Nếu chưa, bấm **Công cụ › Đồng bộ Tàng Thư** (hoặc vào **Công cụ › Tàng Thư › Đăng nhập Tàng Thư…**) và nhập địa chỉ trang, tên đăng nhập, mật khẩu OPDS (xem trong Cài đặt cá nhân trên web).
 
-Các thao tác *Đồng bộ ngay*, *Gửi vị trí của máy này*, *Lấy vị trí mới nhất* cũng gán được vào cử chỉ (Gesture manager).
+Để đồng bộ chỉ bằng một thao tác mà không cần mở menu, chọn cử chỉ nhanh trong **Cài đặt › Chạm và cử chỉ › Cử chỉ đồng bộ Tàng Thư** (hoặc **Công cụ › Tàng Thư › Cử chỉ đồng bộ nhanh**). Các thao tác *Tàng Thư: đồng bộ ngay* (dùng được ở cả thư viện lẫn khi đọc sách), *Gửi vị trí của máy này*, *Lấy vị trí mới nhất* cũng gán được tự do trong Trình quản lý cử chỉ (Gesture manager).
 
 ## Thống kê đọc
 
