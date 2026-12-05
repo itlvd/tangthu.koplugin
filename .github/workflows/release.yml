@@ -1,0 +1,76 @@
+# Publishes a GitHub release with tangthu.koplugin.zip (what the KOReader
+# App Store and the README link install).
+#
+# The version is the one in _meta.lua. Two ways to release:
+#   - bump `version` in _meta.lua (and add its section to CHANGELOG.md) and
+#     push to main: tag v<version> and the release are created here;
+#   - or push a tag v<version> yourself (it must match _meta.lua).
+# A version that already has a release is skipped, so re-runs are harmless.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from _meta.lua
+        id: v
+        run: |
+          version=$(sed -n 's/^ *version *= *"\([0-9][0-9.]*\)".*/\1/p' _meta.lua)
+          [ -n "$version" ] || { echo "::error::no version in _meta.lua"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match _meta.lua version $version"; exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Release v$version already exists, nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Check Lua syntax
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q luajit
+          for f in $(find . -name '*.lua' -not -path './.git/*'); do luajit -b "$f" /dev/null; done
+
+      - name: Build tangthu.koplugin.zip
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          mkdir -p dist/tangthu.koplugin
+          find . -name '*.lua' -not -path './.git/*' -not -path './dist/*' | while read -r f; do
+            mkdir -p "dist/tangthu.koplugin/$(dirname "$f")"
+            cp "$f" "dist/tangthu.koplugin/$f"
+          done
+          (cd dist && zip -r -X tangthu.koplugin.zip tangthu.koplugin)
+          unzip -l dist/tangthu.koplugin.zip
+
+      - name: Release notes from CHANGELOG.md
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          awk -v tag="${{ steps.v.outputs.tag }}" '
+            /^## / { on = ($2 == tag) ; next }
+            on { print }
+          ' CHANGELOG.md > notes.md || true
+          [ -s notes.md ] || echo "Cài qua App Store (tìm \"tangthu\") hoặc giải nén tangthu.koplugin.zip vào koreader/plugins/." > notes.md
+          cat notes.md
+
+      - name: Create the release
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          gh release create "${{ steps.v.outputs.tag }}" dist/tangthu.koplugin.zip \
+            --target "$GITHUB_SHA" --title "${{ steps.v.outputs.tag }}" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
