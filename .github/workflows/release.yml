@@ -40,17 +40,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      - name: Check Lua syntax
+      - name: Check Lua syntax and run tests
         if: steps.v.outputs.skip != 'true'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q luajit
-          for f in $(find . -name '*.lua' -not -path './.git/*'); do luajit -b "$f" /dev/null; done
+          sudo apt-get update -q && sudo apt-get install -y -q luajit lua-cjson
+          for f in $(find . -name '*.lua' -not -path './.git/*' -not -path './test/*'); do luajit -b "$f" /dev/null; done
+          luajit test/plugin_test.lua .
+          luajit test/stats_test.lua .
 
       - name: Build tangthu.koplugin.zip
         if: steps.v.outputs.skip != 'true'
         run: |
           mkdir -p dist/tangthu.koplugin
-          find . -name '*.lua' -not -path './.git/*' -not -path './dist/*' | while read -r f; do
+          find . -name '*.lua' -not -path './.git/*' -not -path './dist/*' -not -path './test/*' | while read -r f; do
             mkdir -p "dist/tangthu.koplugin/$(dirname "$f")"
             cp "$f" "dist/tangthu.koplugin/$f"
           done

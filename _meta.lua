@@ -1,6 +1,6 @@
 return {
     name = "tangthu",
     fullname = "Tàng Thư",
-    version = "1.2.2",
-    description = [[Đồng bộ vị trí đọc, highlight và ghi chú giữa KOReader và Tàng Thư (web, các máy đọc khác), cùng thống kê đọc: tổng quan, năm và tháng, lịch và chuỗi ngày đọc, thói quen, kỷ lục, 45 thành tích, mục tiêu năm; có thể làm màn hình ngủ (kèm ảnh bìa sách). Khi được bật, nó thay thế "Progress sync" có sẵn đối với máy chủ Tàng Thư; gỡ plugin thì Progress sync hoạt động lại như cũ.]],
+    version = "1.2.3",
+    description = [[Syncs reading position, highlights, and notes between KOReader and Tàng Thư (web and other devices), plus reading statistics: overview, yearly and monthly breakdown, reading calendar and streaks, habits, records, 45 achievements, and yearly goal; can also be used as the sleep screen (with book cover). While signed in, it replaces the built-in "Progress sync" for the Tàng Thư server; removing this plugin restores Progress sync as before.]],
 }

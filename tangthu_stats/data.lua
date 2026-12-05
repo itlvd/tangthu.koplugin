@@ -391,39 +391,45 @@ function M.bookStats(model, key, live)
     return st
 end
 
--- ---- formatting (Vietnamese) ----------------------------------------------------------
+-- ---- formatting (English) ----------------------------------------------------------
 
 function M.duration(seconds, long)
     seconds = floor((seconds or 0) + 0.5)
     local h, m = floor(seconds / 3600), floor(seconds % 3600 / 60)
     if h > 0 then
-        if long then return string.format("%d giờ %d phút", h, m) end
-        return m > 0 and string.format("%dg %02dp", h, m) or string.format("%dg", h)
+        if long then
+            return string.format("%d %s %d %s", h, h == 1 and "hr" or "hrs", m, m == 1 and "min" or "mins")
+        end
+        return m > 0 and string.format("%dh %02dm", h, m) or string.format("%dh", h)
     end
-    if m > 0 or seconds >= 60 then return string.format("%d phút", m) end
-    return seconds > 0 and "< 1 phút" or "0 phút"
+    if m > 0 or seconds >= 60 then return string.format("%d min", m) end
+    return seconds > 0 and "< 1 min" or "0 min"
 end
 
 function M.hours(seconds)
     local h = (seconds or 0) / 3600
-    if h >= 100 then return string.format("%d giờ", floor(h + 0.5)) end
-    return (string.format("%.1f giờ", h):gsub("%.", ","))
+    if h >= 100 then return string.format("%d hrs", floor(h + 0.5)) end
+    local s = string.format("%.1f", h)
+    return s .. (s == "1.0" and " hr" or " hrs")
 end
 
 function M.number(n)
     n = floor((n or 0) + 0.5)
     local s = tostring(n)
-    local out = s:reverse():gsub("(%d%d%d)", "%1."):reverse()
-    return (out:gsub("^%.", ""))
+    local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    return (out:gsub("^,", ""))
 end
+
+M.WEEKDAYS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+M.MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+M.MONTHS_FULL = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
 
 function M.shortDate(date)
     if not date then return "—" end
     local y, m, d = date:match("^(%d+)-(%d+)-(%d+)$")
-    return string.format("%d/%d/%s", tonumber(d), tonumber(m), y)
+    local mon = M.MONTHS[tonumber(m)]
+    if not mon then return date end
+    return string.format("%s %d, %s", mon, tonumber(d), y)
 end
-
-M.WEEKDAYS = { "T2", "T3", "T4", "T5", "T6", "T7", "CN" }
-M.MONTHS = { "Th1", "Th2", "Th3", "Th4", "Th5", "Th6", "Th7", "Th8", "Th9", "Th10", "Th11", "Th12" }
 
 return M

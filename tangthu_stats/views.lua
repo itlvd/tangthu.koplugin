@@ -37,12 +37,12 @@ local T = function(fmt, ...) return string.format(fmt, ...) end
 local M = {}
 
 M.TABS = {
-    { id = "overview", title = "Tổng quan" },
-    { id = "year", title = "Năm" },
-    { id = "calendar", title = "Lịch" },
-    { id = "habits", title = "Thói quen" },
-    { id = "records", title = "Kỷ lục" },
-    { id = "book", title = "Sách" },
+    { id = "overview", title = "Overview" },
+    { id = "year", title = "Year" },
+    { id = "calendar", title = "Calendar" },
+    { id = "habits", title = "Habits" },
+    { id = "records", title = "Records" },
+    { id = "book", title = "Book" },
 }
 
 -- ---- building blocks ------------------------------------------------------------------------
@@ -155,7 +155,7 @@ function StatsWindow:build()
     local used = 0
     if not self.readonly then
         local title = TitleBar:new{
-            width = W, title = "Thống kê đọc", fullscreen = true, with_bottom_line = false,
+            width = W, title = "Reading Statistics", fullscreen = true, with_bottom_line = false,
             close_callback = function() self:onClose() end,
             left_icon = self.ctx.reload and "cre.render.reload" or nil,
             left_icon_tap_callback = function() self.ctx.reload(self) end,
@@ -166,7 +166,7 @@ function StatsWindow:build()
         used = title:getSize().h + group[2]:getSize().h
     else
         local t = HorizontalGroup:new{ align = "center",
-            text("Tàng Thư · Thống kê đọc · " .. Data.shortDate(self.ctx.model.today), 13, { color = C.label }),
+            text("Tàng Thư · Reading Statistics · " .. Data.shortDate(self.ctx.model.today), 13, { color = C.label }),
         }
         table.insert(group, vspan(14))
         table.insert(group, CenterContainer:new{ dimen = Geom:new{ w = W, h = t:getSize().h }, t })
@@ -258,18 +258,18 @@ function StatsWindow:tab_overview(W, H)
     -- last 7 days
     local change = l7.change and T("%+d%%", math.floor(l7.change + 0.5)) or "—"
     table.insert(g, vspan(6))
-    local hint = not self.readonly and (time and "thời gian · chạm: trang" or "trang · chạm: thời gian") or nil
-    table.insert(g, tappable(header("7 ngày qua", W, hint), not self.readonly and function() self:toggleMetric() end))
+    local hint = not self.readonly and (time and "time · tap: pages" or "pages · tap: time") or nil
+    table.insert(g, tappable(header("Last 7 Days", W, hint), not self.readonly and function() self:toggleMetric() end))
     table.insert(g, vspan(4))
     table.insert(g, stats({
-        { time and Data.duration(l7.seconds) or Data.number(l7.pages), "tổng" },
-        { time and Data.duration(l7.avg_seconds) or Data.number(l7.avg_pages), "trung bình / ngày" },
-        { change, "so với 7 ngày trước" },
+        { time and Data.duration(l7.seconds) or Data.number(l7.pages), "total" },
+        { time and Data.duration(l7.avg_seconds) or Data.number(l7.avg_pages), "daily avg" },
+        { change, "vs prev 7 days" },
     }, W, 18))
     local values, labels, tops = {}, {}, {}
     for i, d in ipairs(l7.days) do
         values[i] = time and d.seconds or d.pages
-        labels[i] = i == 7 and "Nay" or Data.WEEKDAYS[Data.weekday(d.n)]
+        labels[i] = i == 7 and "Today" or Data.WEEKDAYS[Data.weekday(d.n)]
         tops[i] = time and (d.seconds > 0 and Data.duration(d.seconds) or "") or (d.pages > 0 and tostring(d.pages) or "")
     end
     table.insert(g, vspan(4))
@@ -279,24 +279,24 @@ function StatsWindow:tab_overview(W, H)
     -- streaks
     local s = model.streak
     table.insert(g, vspan(8))
-    table.insert(g, header("Chuỗi ngày đọc", W))
+    table.insert(g, header("Reading Streaks", W))
     table.insert(g, vspan(4))
     table.insert(g, tappable(stats({
-        { T("%d ngày", s.current), "hiện tại" },
-        { T("%d ngày", s.best), "dài nhất" },
-        { T("%d tuần", s.week_current), "tuần liền" },
-        { T("%d tuần", s.week_best), "tuần dài nhất" },
+        { T("%d %s", s.current, s.current == 1 and "day" or "days"), "current" },
+        { T("%d %s", s.best, s.best == 1 and "day" or "days"), "best" },
+        { T("%d %s", s.week_current, s.week_current == 1 and "wk" or "wks"), "week streak" },
+        { T("%d %s", s.week_best, s.week_best == 1 and "wk" or "wks"), "best weeks" },
     }, W, 17), not self.readonly and function() self:switchTab("calendar") end))
 
     -- this year
     local year = tonumber(model.today:sub(1, 4))
     local Y = model.years[year] or { seconds = 0, days = 0, pages = 0, finished = 0 }
     table.insert(g, vspan(8))
-    table.insert(g, tappable(header(T("Năm %d", year), W), not self.readonly and function() self:switchTab("year") end))
+    table.insert(g, tappable(header(T("Year %d", year), W), not self.readonly and function() self:switchTab("year") end))
     table.insert(g, vspan(4))
     table.insert(g, stats({
-        { Data.hours(Y.seconds), "đã đọc" }, { tostring(Y.days), "ngày đọc" },
-        { Data.number(Y.pages), "trang" }, { tostring(Y.finished), "sách xong" },
+        { Data.hours(Y.seconds), "read" }, { tostring(Y.days), "reading days" },
+        { Data.number(Y.pages), "pages" }, { tostring(Y.finished), "finished" },
     }, W, 17))
 
     -- goal + achievements
@@ -306,29 +306,29 @@ function StatsWindow:tab_overview(W, H)
     if goal > 0 then
         local p = Y.finished / goal
         goal_box = VerticalGroup:new{ align = "left",
-            text(T("Mục tiêu năm: %d / %d cuốn · %s", Y.finished, goal, pct(p)), 14, { bold = true, max_width = W }),
+            text(T("Yearly goal: %d / %d %s · %s", Y.finished, goal, goal == 1 and "book" or "books", pct(p)), 14, { bold = true, max_width = W }),
             vspan(3),
             Charts.Progress:new{ width = W, height = Screen:scaleBySize(10), percent = p },
         }
     else
-        goal_box = text(self.readonly and "Mục tiêu năm: chưa đặt" or "Mục tiêu năm: chưa đặt — chạm để đặt", 14,
+        goal_box = text(self.readonly and "Yearly goal: not set" or "Yearly goal: not set — tap to set", 14,
             { color = C.label, max_width = W })
     end
     table.insert(g, tappable(goal_box, not self.readonly and ctx.set_goal and function() ctx.set_goal(self) end))
     table.insert(g, vspan(8))
     local sum = ctx.summary
-    local latest = sum.latest and T(" · mới nhất: %s", sum.latest.def.name) or ""
-    table.insert(g, tappable(text(T("Thành tích: %d / %d%s", sum.unlocked, sum.total, latest), 14,
+    local latest = sum.latest and T(" · latest: %s", sum.latest.def.name) or ""
+    table.insert(g, tappable(text(T("Achievements: %d / %d%s", sum.unlocked, sum.total, latest), 14,
         { bold = true, max_width = W }), not self.readonly and function() M.showAchievements(ctx) end))
 
     -- all time
     local tot = model.total
     table.insert(g, vspan(8))
-    table.insert(g, header("Tất cả", W, tot.first_date and ("từ " .. Data.shortDate(tot.first_date)) or nil))
+    table.insert(g, header("All Time", W, tot.first_date and ("since " .. Data.shortDate(tot.first_date)) or nil))
     table.insert(g, vspan(4))
     table.insert(g, stats({
-        { Data.hours(tot.seconds), "đã đọc" }, { Data.number(tot.pages), "trang" },
-        { tostring(tot.days), "ngày đọc" }, { T("%d / %d", tot.finished, tot.books), "xong / đã đọc" },
+        { Data.hours(tot.seconds), "read" }, { Data.number(tot.pages), "pages" },
+        { tostring(tot.days), "reading days" }, { T("%d / %d", tot.finished, tot.books), "finished / read" },
     }, W, 17))
     return g
 end
@@ -357,11 +357,11 @@ function StatsWindow:tab_year(W, H)
     table.insert(g, nav)
     table.insert(g, vspan(4))
     table.insert(g, stats({
-        { Data.hours(Y.seconds), "đã đọc" }, { tostring(Y.days), "ngày đọc" },
-        { Data.number(Y.pages), "trang" }, { tostring(Y.finished), "sách xong" },
+        { Data.hours(Y.seconds), "read" }, { tostring(Y.days), "reading days" },
+        { Data.number(Y.pages), "pages" }, { tostring(Y.finished), "finished" },
     }, W, 18))
     table.insert(g, vspan(10))
-    table.insert(g, tappable(header("Theo tháng", W, time and "thời gian · chạm: trang" or "trang · chạm: thời gian"),
+    table.insert(g, tappable(header("By Month", W, time and "time · tap: pages" or "pages · tap: time"),
         function() self:toggleMetric() end))
     local values, labels, tops = {}, {}, {}
     local this_y, this_m = Data.civil(Data.dayNum(model.today))
@@ -369,26 +369,27 @@ function StatsWindow:tab_year(W, H)
         local Mo = Y.months and Y.months[m] or { seconds = 0, pages = 0 }
         values[m] = time and Mo.seconds or Mo.pages
         labels[m] = tostring(m)
-        tops[m] = values[m] > 0 and (time and Data.hours(Mo.seconds):gsub(" giờ", "g") or Data.number(Mo.pages)) or ""
+        tops[m] = values[m] > 0 and (time and Data.hours(Mo.seconds):gsub(" hrs?$", "h") or Data.number(Mo.pages)) or ""
     end
     table.insert(g, vspan(4))
     table.insert(g, Charts.BarChart:new{ width = W, height = math.floor(math.min(H * 0.3, Screen:scaleBySize(170))),
         values = values, labels = labels, tops = tops, top_size = 10,
         highlight = year == this_y and this_m or nil,
-        on_tap = function(m) M.showBooks(self.ctx, T("Tháng %d/%d", m, year), Data.booksIn(model, year, m)) end })
+        on_tap = function(m) M.showBooks(self.ctx, T("%s %d", Data.MONTHS_FULL[m], year), Data.booksIn(model, year, m)) end })
     table.insert(g, vspan(2))
-    table.insert(g, text("Chạm vào một cột để xem sách đọc trong tháng.", 11, { color = C.label, max_width = W }))
+    table.insert(g, text("Tap a bar to see books read in that month.", 11, { color = C.label, max_width = W }))
     table.insert(g, vspan(12))
+    local books_year = Data.booksIn(model, year)
     local finished = Data.finishedIn(model, year)
-    table.insert(g, tappable(kv("Sách đã đọc trong năm", T("%d cuốn ›", #Data.booksIn(model, year)), W),
-        function() M.showBooks(self.ctx, T("Sách đọc năm %d", year), Data.booksIn(model, year)) end))
-    table.insert(g, tappable(kv("Sách đã đọc xong", T("%d cuốn ›", #finished), W),
+    table.insert(g, tappable(kv("Books read this year", T("%d %s ›", #books_year, #books_year == 1 and "book" or "books"), W),
+        function() M.showBooks(self.ctx, T("Books read in %d", year), books_year) end))
+    table.insert(g, tappable(kv("Books finished", T("%d %s ›", #finished, #finished == 1 and "book" or "books"), W),
         function() M.showFinished(self.ctx, year) end))
     if model.goal > 0 then
-        table.insert(g, kv("Mục tiêu", T("%d / %d cuốn (%s)", Y.finished, model.goal, pct(Y.finished / model.goal)), W))
+        table.insert(g, kv("Goal", T("%d / %d %s (%s)", Y.finished, model.goal, model.goal == 1 and "book" or "books", pct(Y.finished / model.goal)), W))
     end
     if Y.days > 0 then
-        table.insert(g, kv("Trung bình mỗi ngày đọc", Data.duration(Y.seconds / Y.days), W))
+        table.insert(g, kv("Average per reading day", Data.duration(Y.seconds / Y.days), W))
     end
     return g
 end
@@ -408,13 +409,13 @@ function StatsWindow:tab_calendar(W, H)
     local nh = text("0", 20):getSize().h + Screen:scaleBySize(10)
     table.insert(g, vspan(4))
     local nav = OverlapGroup:new{ dimen = Geom:new{ w = W, h = nh },
-        CenterContainer:new{ dimen = Geom:new{ w = W, h = nh }, text(T("Tháng %d / %d", m, y), 20, { bold = true }) },
+        CenterContainer:new{ dimen = Geom:new{ w = W, h = nh }, text(T("%s %d", Data.MONTHS_FULL[m], y), 20, { bold = true }) },
     }
     if not self.readonly then
         table.insert(nav, LeftContainer:new{ dimen = Geom:new{ w = W, h = nh },
-            tappable(text("‹ trước", 16, { color = C.label }), function() move(-1) end) })
+            tappable(text("‹ prev", 16, { color = C.label }), function() move(-1) end) })
         table.insert(nav, RightContainer:new{ dimen = Geom:new{ w = W, h = nh },
-            tappable(text("sau ›", 16, { color = C.label }), function() move(1) end) })
+            tappable(text("next ›", 16, { color = C.label }), function() move(1) end) })
     end
     table.insert(g, nav)
     table.insert(g, vspan(6))
@@ -430,18 +431,20 @@ function StatsWindow:tab_calendar(W, H)
         if r then secs, pages, days = secs + r.seconds, pages + r.pages, days + 1 end
     end
     table.insert(g, vspan(10))
-    table.insert(g, stats({ { Data.duration(secs), "trong tháng" }, { tostring(days), "ngày đọc" },
-        { Data.number(pages), "trang" } }, W, 17))
+    table.insert(g, stats({ { Data.duration(secs), "this month" }, { tostring(days), "reading days" },
+        { Data.number(pages), "pages" } }, W, 17))
     table.insert(g, vspan(10))
-    table.insert(g, header("Chuỗi ngày đọc", W))
+    table.insert(g, header("Reading Streaks", W))
     table.insert(g, vspan(4))
-    local cur = s.current > 0 and T("%d ngày (từ %s)", s.current, Data.shortDate(Data.dateOf(s.current_from))) or "0 ngày"
-    table.insert(g, kv("Hiện tại", cur, W))
-    table.insert(g, kv("Dài nhất", s.best > 0 and T("%d ngày (%s – %s)", s.best, Data.shortDate(Data.dateOf(s.best_from)),
-        Data.shortDate(Data.dateOf(s.best_to))) or "0 ngày", W))
-    table.insert(g, kv("Tuần liên tiếp (hiện tại / dài nhất)", T("%d / %d tuần", s.week_current, s.week_best), W))
+    local cur = s.current > 0 and T("%d %s (since %s)", s.current, s.current == 1 and "day" or "days",
+        Data.shortDate(Data.dateOf(s.current_from))) or "0 days"
+    table.insert(g, kv("Current", cur, W))
+    table.insert(g, kv("Best", s.best > 0 and T("%d %s (%s – %s)", s.best, s.best == 1 and "day" or "days",
+        Data.shortDate(Data.dateOf(s.best_from)), Data.shortDate(Data.dateOf(s.best_to))) or "0 days", W))
+    table.insert(g, kv("Weekly streak (current / best)", T("%d / %d %s", s.week_current, s.week_best,
+        s.week_best == 1 and "week" or "weeks"), W))
     table.insert(g, vspan(4))
-    table.insert(g, text("Ô tô đậm: ngày có đọc (càng đậm càng lâu). Khung đậm: chuỗi dài nhất.", 11,
+    table.insert(g, text("Shaded cells: reading days (darker = longer). Bold frame: best streak.", 11,
         { color = C.label, max_width = W }))
     return g
 end
@@ -452,7 +455,7 @@ function StatsWindow:tab_habits(W, H)
     local model = self.ctx.model
     local g = VerticalGroup:new{ align = "left" }
     table.insert(g, vspan(6))
-    table.insert(g, header("Những tuần gần đây", W))
+    table.insert(g, header("Recent Weeks", W))
     table.insert(g, vspan(6))
     local cell = math.max(Screen:scaleBySize(10), math.floor(W / 30))
     table.insert(g, Charts.Heatmap:new{ width = W, model = model, cell = cell })
@@ -460,7 +463,7 @@ function StatsWindow:tab_habits(W, H)
     table.insert(g, vspan(12))
     local best_h, best_v = nil, 0
     for h = 1, 24 do if model.hours[h] > best_v then best_h, best_v = h - 1, model.hours[h] end end
-    table.insert(g, header("Giờ trong ngày", W, best_h and T("đọc nhiều nhất lúc %dh", best_h) or nil))
+    table.insert(g, header("Time of Day", W, best_h and T("most active at %d:00", best_h) or nil))
     table.insert(g, vspan(4))
     local labels = {}
     for h = 0, 23 do labels[h + 1] = (h % 3 == 0) and tostring(h) or "" end
@@ -475,10 +478,10 @@ function StatsWindow:tab_habits(W, H)
         wd_values[wd] = s
         if s > wv then best_wd, wv = wd, s end
     end
-    table.insert(g, header("Thứ trong tuần", W, best_wd and ("đọc nhiều nhất: " .. Data.WEEKDAYS[best_wd]) or nil))
+    table.insert(g, header("Day of Week", W, best_wd and ("most active: " .. Data.WEEKDAYS[best_wd]) or nil))
     table.insert(g, vspan(4))
     local tops = {}
-    for wd = 1, 7 do tops[wd] = wd_values[wd] > 0 and Data.hours(wd_values[wd]):gsub(" giờ", "g") or "" end
+    for wd = 1, 7 do tops[wd] = wd_values[wd] > 0 and Data.hours(wd_values[wd]):gsub(" hrs?$", "h") or "" end
     table.insert(g, Charts.BarChart:new{ width = W, height = math.floor(math.min(H * 0.2, Screen:scaleBySize(110))),
         values = wd_values, labels = Data.WEEKDAYS, tops = tops, highlight = best_wd })
     return g
@@ -491,41 +494,44 @@ function StatsWindow:tab_records(W)
     local r, s, tot = model.records, model.streak, model.total
     local g = VerticalGroup:new{ align = "left" }
     table.insert(g, vspan(6))
-    table.insert(g, header("Kỷ lục", W))
+    table.insert(g, header("Records", W))
     table.insert(g, vspan(4))
-    table.insert(g, kv("Đọc lâu nhất trong một ngày",
+    table.insert(g, kv("Longest reading day",
         r.day_seconds > 0 and T("%s (%s)", Data.duration(r.day_seconds), Data.shortDate(r.day_seconds_date)) or "—", W))
-    table.insert(g, kv("Nhiều trang nhất trong một ngày",
-        r.day_pages > 0 and T("%s trang (%s)", Data.number(r.day_pages), Data.shortDate(r.day_pages_date)) or "—", W))
-    table.insert(g, kv("Chuỗi ngày dài nhất", s.best > 0 and T("%d ngày (%s – %s)", s.best,
+    table.insert(g, kv("Most pages in a day",
+        r.day_pages > 0 and T("%s pages (%s)", Data.number(r.day_pages), Data.shortDate(r.day_pages_date)) or "—", W))
+    table.insert(g, kv("Longest daily streak", s.best > 0 and T("%d %s (%s – %s)", s.best, s.best == 1 and "day" or "days",
         Data.shortDate(Data.dateOf(s.best_from)), Data.shortDate(Data.dateOf(s.best_to))) or "—", W))
-    table.insert(g, kv("Chuỗi tuần dài nhất", s.week_best > 0 and T("%d tuần", s.week_best) or "—", W))
+    table.insert(g, kv("Longest weekly streak", s.week_best > 0 and T("%d %s", s.week_best,
+        s.week_best == 1 and "week" or "weeks") or "—", W))
     table.insert(g, vspan(8))
-    table.insert(g, header("Cột mốc giờ đọc", W))
+    table.insert(g, header("Hour Milestones", W))
     table.insert(g, vspan(4))
-    table.insert(g, kv("Tổng thời gian", Data.duration(tot.seconds, true), W))
-    table.insert(g, kv("Mốc đã đạt", r.milestone_last and T("%s giờ", Data.number(r.milestone_last)) or "—", W))
+    table.insert(g, kv("Total time", Data.duration(tot.seconds, true), W))
+    table.insert(g, kv("Reached", r.milestone_last and T("%s %s", Data.number(r.milestone_last),
+        r.milestone_last == 1 and "hr" or "hrs") or "—", W))
     if r.milestone_next then
-        table.insert(g, kv("Mốc tiếp theo", T("%s giờ (còn %s)", Data.number(r.milestone_next), Data.hours(r.milestone_left * 3600)), W))
+        table.insert(g, kv("Next milestone", T("%s %s (%s left)", Data.number(r.milestone_next),
+            r.milestone_next == 1 and "hr" or "hrs", Data.hours(r.milestone_left * 3600)), W))
         local prev = r.milestone_last or 0
         local p = ((tot.seconds / 3600) - prev) / (r.milestone_next - prev)
         table.insert(g, vspan(2))
         table.insert(g, Charts.Progress:new{ width = W, height = Screen:scaleBySize(10), percent = p })
     end
     table.insert(g, vspan(10))
-    table.insert(g, header("Tổng kết", W))
+    table.insert(g, header("Summary", W))
     table.insert(g, vspan(4))
-    table.insert(g, kv("Ngày đầu tiên có số liệu", Data.shortDate(tot.first_date), W))
-    table.insert(g, kv("Số ngày có đọc", Data.number(tot.days), W))
-    table.insert(g, kv("Sách đã đọc / đọc xong", T("%d / %d", tot.books, tot.finished), W))
-    table.insert(g, kv("Tổng số trang", Data.number(tot.pages), W))
+    table.insert(g, kv("First recorded day", Data.shortDate(tot.first_date), W))
+    table.insert(g, kv("Total reading days", Data.number(tot.days), W))
+    table.insert(g, kv("Books read / finished", T("%d / %d", tot.books, tot.finished), W))
+    table.insert(g, kv("Total pages", Data.number(tot.pages), W))
     if tot.seconds > 0 then
-        table.insert(g, kv("Tốc độ trung bình", T("%s trang / giờ", Data.number(tot.pages / (tot.seconds / 3600))), W))
-        table.insert(g, kv("Trung bình mỗi ngày đọc", Data.duration(tot.seconds / math.max(1, tot.days)), W))
+        table.insert(g, kv("Average pace", T("%s pages / hr", Data.number(tot.pages / (tot.seconds / 3600))), W))
+        table.insert(g, kv("Average per reading day", Data.duration(tot.seconds / math.max(1, tot.days)), W))
     end
     table.insert(g, vspan(8))
     local sum = self.ctx.summary
-    table.insert(g, tappable(kv("Thành tích", T("%d / %d ›", sum.unlocked, sum.total), W),
+    table.insert(g, tappable(kv("Achievements", T("%d / %d ›", sum.unlocked, sum.total), W),
         not self.readonly and function() M.showAchievements(self.ctx) end))
     return g
 end
@@ -537,49 +543,52 @@ function StatsWindow:tab_book(W, H)
     local book = ctx.book
     local g = VerticalGroup:new{ align = "left" }
     if not book then
-        table.insert(g, text("Chưa có sách nào.", 14, { color = C.label }))
+        table.insert(g, text("No book yet.", 14, { color = C.label }))
         return g
     end
     local st = Data.bookStats(model, book.key, book.live)
     local info = st.info
     table.insert(g, vspan(6))
-    table.insert(g, TextBoxWidget:new{ text = info.title or book.title or "Sách", width = W,
+    table.insert(g, TextBoxWidget:new{ text = info.title or book.title or "Book", width = W,
         face = Font:getFace("cfont", 19), bold = true })
     local authors = info.authors or book.authors
     if authors then
         table.insert(g, TextBoxWidget:new{ text = authors, width = W, face = Font:getFace("cfont", 14), fgcolor = C.label })
     end
     table.insert(g, vspan(8))
-    table.insert(g, text(T("Đã đọc %s", pct(st.progress)), 15, { bold = true }))
+    table.insert(g, text(T("Progress: %s", pct(st.progress)), 15, { bold = true }))
     table.insert(g, vspan(3))
     table.insert(g, Charts.Progress:new{ width = W, height = Screen:scaleBySize(12), percent = st.progress })
     table.insert(g, vspan(8))
     table.insert(g, stats({
-        { Data.duration(st.seconds), "đã đọc" },
-        { st.pace and T("%s", Data.number(st.pace)) or "—", "trang / giờ" },
-        { st.seconds_left and Data.duration(st.seconds_left) or "—", "còn lại (ước tính)" },
+        { Data.duration(st.seconds), "read" },
+        { st.pace and T("%s", Data.number(st.pace)) or "—", "pages / hr" },
+        { st.seconds_left and Data.duration(st.seconds_left) or "—", "est. left" },
     }, W, 18))
     table.insert(g, vspan(8))
     if st.total_pages > 0 then
-        table.insert(g, kv("Trang", T("%s / %s (còn %s)", Data.number(st.total_pages - (st.pages_left or 0)),
+        table.insert(g, kv("Pages", T("%s / %s (%s left)", Data.number(st.total_pages - (st.pages_left or 0)),
             Data.number(st.total_pages), Data.number(st.pages_left or 0)), W))
     end
     if (tonumber(info.finished_at) or 0) > 0 then
-        table.insert(g, kv("Đọc xong", Data.shortDate(Data.localDate(info.finished_at)), W))
+        table.insert(g, kv("Finished", Data.shortDate(Data.localDate(info.finished_at)), W))
     elseif st.eta_date then
-        table.insert(g, kv("Dự kiến đọc xong", T("%s (khoảng %d ngày)", Data.shortDate(st.eta_date), st.eta_days), W))
+        table.insert(g, kv("Estimated finish", T("%s (~%d %s)", Data.shortDate(st.eta_date), st.eta_days,
+            st.eta_days == 1 and "day" or "days"), W))
     end
-    table.insert(g, kv("Hôm nay", T("%s · %d trang", Data.duration(st.today_seconds), st.today_pages), W))
-    table.insert(g, kv("Trung bình mỗi ngày đọc", Data.duration(st.avg_seconds), W))
+    table.insert(g, kv("Today", T("%s · %d %s", Data.duration(st.today_seconds), st.today_pages,
+        st.today_pages == 1 and "page" or "pages"), W))
+    table.insert(g, kv("Average per reading day", Data.duration(st.avg_seconds), W))
     if book.chapter_left and st.pace and st.pace > 0 then
-        table.insert(g, kv("Chương này còn", T("%d trang (~%s)", book.chapter_left,
+        table.insert(g, kv("Left in chapter", T("%d %s (~%s)", book.chapter_left,
+            book.chapter_left == 1 and "page" or "pages",
             Data.duration(book.chapter_left / st.pace * 3600)), W))
     end
-    table.insert(g, kv("Bắt đầu đọc", Data.shortDate(st.first_date), W))
-    table.insert(g, kv("Số ngày đã đọc", tostring(st.days), W))
+    table.insert(g, kv("Started", Data.shortDate(st.first_date), W))
+    table.insert(g, kv("Days read", tostring(st.days), W))
     -- last 14 days of this book
     table.insert(g, vspan(10))
-    table.insert(g, header("14 ngày qua", W))
+    table.insert(g, header("Last 14 Days", W))
     local values, labels = {}, {}
     local by = {}
     for _, r in ipairs(model.book_days[book.key] or {}) do by[r.date] = r end
@@ -608,22 +617,22 @@ function M.card(ctx, width)
         local title = st.info.title or ctx.book.title or ""
         table.insert(g, text(title, 16, { bold = true, max_width = W }))
         table.insert(g, vspan(4))
-        local right = st.eta_date and T("xong khoảng %s", Data.shortDate(st.eta_date))
-            or (st.seconds_left and T("còn ~%s", Data.duration(st.seconds_left)) or "")
-        table.insert(g, kv(T("Đã đọc %s", pct(st.progress)), right, W, { size = 13, gap = 4 }))
+        local right = st.eta_date and T("est. %s", Data.shortDate(st.eta_date))
+            or (st.seconds_left and T("~%s left", Data.duration(st.seconds_left)) or "")
+        table.insert(g, kv(T("%s read", pct(st.progress)), right, W, { size = 13, gap = 4 }))
         table.insert(g, Charts.Progress:new{ width = W, height = Screen:scaleBySize(8), percent = st.progress })
         table.insert(g, vspan(8))
     end
     local Y = model.years[tonumber(model.today:sub(1, 4))] or { finished = 0 }
     local items = {
-        { Data.duration(model.today_seconds), "hôm nay" },
-        { Data.duration(model.last7.seconds), "7 ngày" },
-        { T("%d ngày", model.streak.current), "chuỗi" },
+        { Data.duration(model.today_seconds), "today" },
+        { Data.duration(model.last7.seconds), "7 days" },
+        { T("%d %s", model.streak.current, model.streak.current == 1 and "day" or "days"), "streak" },
     }
     if model.goal > 0 then
-        items[#items + 1] = { T("%d/%d", Y.finished, model.goal), "mục tiêu năm" }
+        items[#items + 1] = { T("%d/%d", Y.finished, model.goal), "yearly goal" }
     else
-        items[#items + 1] = { tostring(Y.finished), "sách xong năm nay" }
+        items[#items + 1] = { tostring(Y.finished), "finished this year" }
     end
     table.insert(g, stats(items, W, 16))
     return FrameContainer:new{
@@ -668,7 +677,7 @@ end
 
 local function bookTitle(info, key)
     local t = info and info.title
-    if not t or t == "" then t = key and key:match("^tt:") and "Sách Tàng Thư" or "Sách không tên" end
+    if not t or t == "" then t = key and key:match("^tt:") and "Tàng Thư Book" or "Untitled Book" end
     return t
 end
 
@@ -681,7 +690,7 @@ function M.showBooks(ctx, title, list)
         pairs_[#pairs_ + 1] = { bookTitle(info, it.book) .. done, Data.duration(it.seconds),
             callback = function() M.showBookInfo(ctx, it.book) end }
     end
-    if #pairs_ == 0 then pairs_[1] = { "Chưa có sách nào.", "" } end
+    if #pairs_ == 0 then pairs_[1] = { "No books yet.", "" } end
     UIManager:show(KeyValuePage:new{ title = title, kv_pairs = pairs_ })
 end
 
@@ -693,30 +702,30 @@ function M.showFinished(ctx, year)
         pairs_[#pairs_ + 1] = { T("%d. %s", i, bookTitle(info, f.book)), Data.shortDate(f.date),
             callback = function() M.showBookInfo(ctx, f.book) end }
     end
-    if #pairs_ == 0 then pairs_[1] = { "Chưa đọc xong cuốn nào trong năm.", "" } end
-    UIManager:show(KeyValuePage:new{ title = T("Sách đọc xong năm %d", year), kv_pairs = pairs_ })
+    if #pairs_ == 0 then pairs_[1] = { "No books finished this year.", "" } end
+    UIManager:show(KeyValuePage:new{ title = T("Books finished in %d", year), kv_pairs = pairs_ })
 end
 
 function M.showBookInfo(ctx, key)
     local st = Data.bookStats(ctx.model, key)
     local info = st.info
     local kvs = {
-        { "Sách", bookTitle(info, key) },
-        { "Tác giả", info.authors or "—" },
-        { "Đã đọc", pct(st.progress) },
-        { "Thời gian đọc", Data.duration(st.seconds, true) },
-        { "Số trang đã đọc", Data.number(st.pages) },
-        { "Tốc độ", st.pace and T("%s trang / giờ", Data.number(st.pace)) or "—" },
-        { "Số ngày đã đọc", tostring(st.days) },
-        { "Bắt đầu", Data.shortDate(st.first_date) },
-        { "Lần cuối", Data.shortDate(st.last_date) },
+        { "Book", bookTitle(info, key) },
+        { "Author", info.authors or "—" },
+        { "Progress", pct(st.progress) },
+        { "Time read", Data.duration(st.seconds, true) },
+        { "Pages read", Data.number(st.pages) },
+        { "Pace", st.pace and T("%s pages / hr", Data.number(st.pace)) or "—" },
+        { "Days read", tostring(st.days) },
+        { "Started", Data.shortDate(st.first_date) },
+        { "Last read", Data.shortDate(st.last_date) },
     }
     if (tonumber(info.finished_at) or 0) > 0 then
-        kvs[#kvs + 1] = { "Đọc xong", Data.shortDate(Data.localDate(info.finished_at)) }
+        kvs[#kvs + 1] = { "Finished", Data.shortDate(Data.localDate(info.finished_at)) }
     elseif st.eta_date then
-        kvs[#kvs + 1] = { "Dự kiến xong", Data.shortDate(st.eta_date) }
+        kvs[#kvs + 1] = { "Estimated finish", Data.shortDate(st.eta_date) }
     end
-    UIManager:show(KeyValuePage:new{ title = "Thống kê sách", kv_pairs = kvs })
+    UIManager:show(KeyValuePage:new{ title = "Book Statistics", kv_pairs = kvs })
 end
 
 function M.showAchievements(ctx)
@@ -734,7 +743,7 @@ function M.showAchievements(ctx)
         kvs[#kvs + 1] = { star .. "✓ " .. it.def.name, Data.shortDate(it.date),
             callback = function()
                 UIManager:show(require("ui/widget/infomessage"):new{
-                    text = T("%s\n%s\nĐạt ngày %s", it.def.name, it.def.desc, Data.shortDate(it.date)) })
+                    text = T("%s\n%s\nUnlocked on %s", it.def.name, it.def.desc, Data.shortDate(it.date)) })
             end }
     end
     if #unlocked > 0 and #locked > 0 then kvs[#kvs + 1] = "----" end
@@ -742,10 +751,10 @@ function M.showAchievements(ctx)
         kvs[#kvs + 1] = { "· " .. it.def.name, Achievements.progressText(it),
             callback = function()
                 UIManager:show(require("ui/widget/infomessage"):new{
-                    text = T("%s\n%s\nTiến độ: %s", it.def.name, it.def.desc, Achievements.progressText(it)) })
+                    text = T("%s\n%s\nProgress: %s", it.def.name, it.def.desc, Achievements.progressText(it)) })
             end }
     end
-    UIManager:show(KeyValuePage:new{ title = T("Thành tích (%d / %d)", #unlocked, #items), kv_pairs = kvs })
+    UIManager:show(KeyValuePage:new{ title = T("Achievements (%d / %d)", #unlocked, #items), kv_pairs = kvs })
     if ctx.on_achievements_seen then ctx.on_achievements_seen(unlocked) end
 end
 

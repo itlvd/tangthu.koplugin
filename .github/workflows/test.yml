@@ -1,0 +1,21 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q luajit lua-cjson
+      - run: for f in $(find . -name '*.lua' -not -path './.git/*' -not -path './test/*'); do luajit -b "$f" /dev/null; done
+      - run: luajit test/plugin_test.lua .
+      - run: luajit test/stats_test.lua .

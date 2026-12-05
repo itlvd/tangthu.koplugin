@@ -14,51 +14,51 @@ local function def(id, name, desc, kind, target, unit)
 end
 
 M.LIST = {
-    def("books_1", "Cuốn sách đầu tiên", "Đọc xong 1 cuốn sách", "books", 1, "cuốn"),
-    def("books_5", "Năm cuốn", "Đọc xong 5 cuốn sách", "books", 5, "cuốn"),
-    def("books_10", "Mười cuốn", "Đọc xong 10 cuốn sách", "books", 10, "cuốn"),
-    def("books_25", "Mọt sách", "Đọc xong 25 cuốn sách", "books", 25, "cuốn"),
-    def("books_50", "Tủ sách biết đi", "Đọc xong 50 cuốn sách", "books", 50, "cuốn"),
-    def("books_100", "Trăm cuốn", "Đọc xong 100 cuốn sách", "books", 100, "cuốn"),
-    def("hours_1", "Giờ đầu tiên", "Đọc tổng cộng 1 giờ", "hours", 1, "giờ"),
-    def("hours_10", "Mười giờ", "Đọc tổng cộng 10 giờ", "hours", 10, "giờ"),
-    def("hours_50", "Năm mươi giờ", "Đọc tổng cộng 50 giờ", "hours", 50, "giờ"),
-    def("hours_100", "Trăm giờ", "Đọc tổng cộng 100 giờ", "hours", 100, "giờ"),
-    def("hours_250", "Hai trăm rưỡi giờ", "Đọc tổng cộng 250 giờ", "hours", 250, "giờ"),
-    def("hours_500", "Năm trăm giờ", "Đọc tổng cộng 500 giờ", "hours", 500, "giờ"),
-    def("hours_1000", "Nghìn giờ", "Đọc tổng cộng 1000 giờ", "hours", 1000, "giờ"),
-    def("pages_100", "Trăm trang", "Đọc tổng cộng 100 trang", "pages", 100, "trang"),
-    def("pages_1000", "Nghìn trang", "Đọc tổng cộng 1.000 trang", "pages", 1000, "trang"),
-    def("pages_5000", "Năm nghìn trang", "Đọc tổng cộng 5.000 trang", "pages", 5000, "trang"),
-    def("pages_10000", "Vạn trang", "Đọc tổng cộng 10.000 trang", "pages", 10000, "trang"),
-    def("pages_50000", "Năm vạn trang", "Đọc tổng cộng 50.000 trang", "pages", 50000, "trang"),
-    def("days_10", "Mười ngày đọc", "Đọc vào 10 ngày khác nhau", "days", 10, "ngày"),
-    def("days_100", "Trăm ngày đọc", "Đọc vào 100 ngày khác nhau", "days", 100, "ngày"),
-    def("days_365", "Một năm ngày đọc", "Đọc vào 365 ngày khác nhau", "days", 365, "ngày"),
-    def("days_1000", "Nghìn ngày đọc", "Đọc vào 1.000 ngày khác nhau", "days", 1000, "ngày"),
-    def("streak_3", "Khởi động", "Đọc 3 ngày liền", "streak", 3, "ngày"),
-    def("streak_7", "Một tuần không nghỉ", "Đọc 7 ngày liền", "streak", 7, "ngày"),
-    def("streak_30", "Một tháng không nghỉ", "Đọc 30 ngày liền", "streak", 30, "ngày"),
-    def("streak_100", "Trăm ngày không nghỉ", "Đọc 100 ngày liền", "streak", 100, "ngày"),
-    def("streak_365", "Cả năm không nghỉ", "Đọc 365 ngày liền", "streak", 365, "ngày"),
-    def("wstreak_4", "Một tháng đều đặn", "Tuần nào cũng đọc, 4 tuần liền", "wstreak", 4, "tuần"),
-    def("wstreak_12", "Một quý đều đặn", "Tuần nào cũng đọc, 12 tuần liền", "wstreak", 12, "tuần"),
-    def("wstreak_52", "Một năm đều đặn", "Tuần nào cũng đọc, 52 tuần liền", "wstreak", 52, "tuần"),
-    def("day_time_60", "Một giờ trọn vẹn", "Đọc 1 giờ trong một ngày", "day_time", 3600, "phút"),
-    def("day_time_180", "Say sưa", "Đọc 3 giờ trong một ngày", "day_time", 10800, "phút"),
-    def("day_time_360", "Không rời trang sách", "Đọc 6 giờ trong một ngày", "day_time", 21600, "phút"),
-    def("day_pages_50", "Năm mươi trang một ngày", "Đọc 50 trang trong một ngày", "day_pages", 50, "trang"),
-    def("day_pages_100", "Trăm trang một ngày", "Đọc 100 trang trong một ngày", "day_pages", 100, "trang"),
-    def("day_pages_200", "Hai trăm trang một ngày", "Đọc 200 trang trong một ngày", "day_pages", 200, "trang"),
-    def("night_owl", "Cú đêm", "Đọc ít nhất 10 phút từ 0 giờ đến 4 giờ sáng", "night_owl", 1),
-    def("early_bird", "Dậy sớm", "Đọc ít nhất 10 phút từ 4 giờ đến 7 giờ sáng", "early_bird", 1),
-    def("variety_10", "Đọc đa dạng", "Đọc 10 cuốn sách khác nhau", "variety", 10, "cuốn"),
-    def("variety_50", "Nhà sưu tầm", "Đọc 50 cuốn sách khác nhau", "variety", 50, "cuốn"),
-    def("weekend_reader", "Cuối tuần bên sách", "Đọc 3 giờ trong một cuối tuần (thứ Bảy và Chủ nhật)", "weekend", 1),
-    def("book_in_week", "Đọc một mạch", "Đọc xong một cuốn trong vòng 7 ngày kể từ lúc bắt đầu", "book_in_week", 1),
-    def("book_in_day", "Trong một ngày", "Bắt đầu và đọc xong một cuốn trong cùng một ngày", "book_in_day", 1),
-    def("long_book", "Sách dày", "Đọc xong một cuốn từ 500 trang", "long_book", 1),
-    def("goal_reached", "Về đích", "Đạt mục tiêu đọc của một năm", "goal_reached", 1),
+    def("books_1", "First Book", "Finish 1 book", "books", 1, "books"),
+    def("books_5", "Five Books", "Finish 5 books", "books", 5, "books"),
+    def("books_10", "Ten Books", "Finish 10 books", "books", 10, "books"),
+    def("books_25", "Bookworm", "Finish 25 books", "books", 25, "books"),
+    def("books_50", "Walking Library", "Finish 50 books", "books", 50, "books"),
+    def("books_100", "Centurion Reader", "Finish 100 books", "books", 100, "books"),
+    def("hours_1", "First Hour", "Read for 1 hour total", "hours", 1, "hrs"),
+    def("hours_10", "Ten Hours", "Read for 10 hours total", "hours", 10, "hrs"),
+    def("hours_50", "Fifty Hours", "Read for 50 hours total", "hours", 50, "hrs"),
+    def("hours_100", "One Hundred Hours", "Read for 100 hours total", "hours", 100, "hrs"),
+    def("hours_250", "250 Hours", "Read for 250 hours total", "hours", 250, "hrs"),
+    def("hours_500", "500 Hours", "Read for 500 hours total", "hours", 500, "hrs"),
+    def("hours_1000", "One Thousand Hours", "Read for 1,000 hours total", "hours", 1000, "hrs"),
+    def("pages_100", "100 Pages", "Read 100 pages total", "pages", 100, "pages"),
+    def("pages_1000", "1,000 Pages", "Read 1,000 pages total", "pages", 1000, "pages"),
+    def("pages_5000", "5,000 Pages", "Read 5,000 pages total", "pages", 5000, "pages"),
+    def("pages_10000", "10,000 Pages", "Read 10,000 pages total", "pages", 10000, "pages"),
+    def("pages_50000", "50,000 Pages", "Read 50,000 pages total", "pages", 50000, "pages"),
+    def("days_10", "10 Reading Days", "Read on 10 different days", "days", 10, "days"),
+    def("days_100", "100 Reading Days", "Read on 100 different days", "days", 100, "days"),
+    def("days_365", "A Year of Reading Days", "Read on 365 different days", "days", 365, "days"),
+    def("days_1000", "1,000 Reading Days", "Read on 1,000 different days", "days", 1000, "days"),
+    def("streak_3", "Warm-Up", "Read 3 days in a row", "streak", 3, "days"),
+    def("streak_7", "Unbroken Week", "Read 7 days in a row", "streak", 7, "days"),
+    def("streak_30", "Unbroken Month", "Read 30 days in a row", "streak", 30, "days"),
+    def("streak_100", "100-Day Streak", "Read 100 days in a row", "streak", 100, "days"),
+    def("streak_365", "Full-Year Streak", "Read 365 days in a row", "streak", 365, "days"),
+    def("wstreak_4", "Steady Month", "Read every week for 4 consecutive weeks", "wstreak", 4, "weeks"),
+    def("wstreak_12", "Steady Quarter", "Read every week for 12 consecutive weeks", "wstreak", 12, "weeks"),
+    def("wstreak_52", "Steady Year", "Read every week for 52 consecutive weeks", "wstreak", 52, "weeks"),
+    def("day_time_60", "Full Hour", "Read for 1 hour in a single day", "day_time", 3600, "min"),
+    def("day_time_180", "Absorbed", "Read for 3 hours in a single day", "day_time", 10800, "min"),
+    def("day_time_360", "Unputdownable", "Read for 6 hours in a single day", "day_time", 21600, "min"),
+    def("day_pages_50", "50 Pages in a Day", "Read 50 pages in a single day", "day_pages", 50, "pages"),
+    def("day_pages_100", "100 Pages in a Day", "Read 100 pages in a single day", "day_pages", 100, "pages"),
+    def("day_pages_200", "200 Pages in a Day", "Read 200 pages in a single day", "day_pages", 200, "pages"),
+    def("night_owl", "Night Owl", "Read at least 10 minutes between midnight and 4 AM", "night_owl", 1),
+    def("early_bird", "Early Bird", "Read at least 10 minutes between 4 AM and 7 AM", "early_bird", 1),
+    def("variety_10", "Wide Reader", "Read 10 different books", "variety", 10, "books"),
+    def("variety_50", "Book Collector", "Read 50 different books", "variety", 50, "books"),
+    def("weekend_reader", "Weekend Reader", "Read 3 hours over a weekend (Saturday and Sunday)", "weekend", 1),
+    def("book_in_week", "Page-Turner", "Finish a book within 7 days of starting it", "book_in_week", 1),
+    def("book_in_day", "One-Day Read", "Start and finish a book on the same day", "book_in_day", 1),
+    def("long_book", "Tome Conqueror", "Finish a book of at least 500 pages", "long_book", 1),
+    def("goal_reached", "Goal Reached", "Reach your yearly reading goal", "goal_reached", 1),
 }
 
 -- First date at which a running total reaches `target`, over the dates in order.
@@ -193,17 +193,17 @@ function M.evaluate(model, goal)
     return items, { unlocked = unlocked, total = #M.LIST, latest = latest }
 end
 
--- "6 / 365 ngày", "45 / 60 phút", "1,5 / 10 giờ".
+-- "6 / 365 days", "45 / 60 min", "1.5 / 10 hrs".
 function M.progressText(item)
     local a = item.def
     if a.kind == "day_time" then
-        return string.format("%d / %d phút", math.floor(item.value / 60), a.target / 60)
+        return string.format("%d / %d min", math.floor(item.value / 60), a.target / 60)
     elseif a.kind == "hours" then
-        return string.format("%s / %d giờ", (string.format("%.1f", item.value):gsub("%.", ",")), a.target)
+        return string.format("%.1f / %d hrs", item.value, a.target)
     elseif a.unit then
         return string.format("%s / %s %s", Data.number(item.value), Data.number(a.target), a.unit)
     end
-    return item.unlocked and "Đã đạt" or "Chưa đạt"
+    return item.unlocked and "Unlocked" or "Locked"
 end
 
 return M

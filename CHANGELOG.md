@@ -2,6 +2,11 @@
 
 Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
 
+## v1.2.3
+
+- Translated the entire plugin UI into English: menus, dialogs, sync status notifications, quick sync gestures, reading statistics/insights tabs, sleep screen card, and all 45 achievements.
+- Updated number, duration, hour, and date formatting to English conventions.
+
 ## v1.2.2
 
 - Đặt **Đồng bộ Tàng Thư** và menu **Tàng Thư** lên đầu tab Công cụ (cả khi đọc sách lẫn ngoài thư viện; tôn trọng file `*_menu_order.lua` nếu người dùng đã tự sắp xếp).

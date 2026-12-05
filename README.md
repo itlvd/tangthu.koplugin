@@ -1,76 +1,76 @@
-# Tàng Thư – KOReader plugin
+# Tàng Thư – KOReader Plugin
 
-Đồng bộ vị trí đọc giữa [KOReader](https://koreader.rocks), trang web Tàng Thư và các máy đọc khác.
+Syncs reading position, highlights, notes, and reading statistics between [KOReader](https://koreader.rocks), the Tàng Thư web reader, and your other devices.
 
-- Không cần cài đặt gì thêm nếu KOReader đã có danh mục OPDS Tàng Thư: plugin tự dùng tài khoản đó.
-- Mặc định đồng bộ bằng tay: nút **Đồng bộ Tàng Thư** và menu **Tàng Thư** được đặt ngay đầu tab Công cụ (1 lần bấm đồng bộ luôn), hoặc chọn nhanh cử chỉ đồng bộ (chạm đúp/giữ góc màn hình) trong **Cài đặt › Chạm và cử chỉ › Cử chỉ đồng bộ Tàng Thư** hay **Tàng Thư › Cử chỉ đồng bộ nhanh**. Việc gọi mạng chạy nền và có thông báo nhỏ giữa màn hình. Có thể bật riêng tự lấy về khi mở sách hoặc khi thức máy đã có kết nối, và tự gửi khi đóng sách. Lật trang và ngủ máy không gọi mạng. Vị trí được giữ lại nếu mất kết nối.
-- Mỗi lần nhảy trang đều báo vị trí lấy từ đâu (chương, web hay máy nào) và có thể quay lại chỗ cũ. Nếu bạn đã lật trang trong lúc chờ kết quả, plugin hỏi trước khi nhảy.
-- Đồng bộ highlight và ghi chú hai chiều với trang web (KOReader 2024.04 trở lên, sách tải từ Tàng Thư).
-- **Thống kê đọc** ngay trên máy đọc và trên web, kể cả làm **màn hình ngủ** (xem bên dưới).
-- Khi đã đăng nhập, plugin tạm tắt "Progress sync" có sẵn (chỉ trong bộ nhớ) nếu nó trỏ cùng máy chủ Tàng Thư. Gỡ plugin thì Progress sync hoạt động lại như cũ.
+- **Zero setup** if KOReader already has the Tàng Thư OPDS catalog: the plugin signs in automatically using that account.
+- **Manual sync by default**: **Sync Tàng Thư** and the **Tàng Thư** menu are pinned at the top of the Tools tab (one tap to sync immediately), or assign a quick sync gesture (double tap / hold a corner) under **Settings › Taps and gestures › Tàng Thư sync gesture** or **Tàng Thư › Quick sync gesture**. Network requests run in the background with a brief non-modal message in the center of the screen. You can separately enable auto-fetch on book open / wake / Wi-Fi reconnect and auto-upload on book close. Page turns and suspend never make network requests. Offline positions are queued until reconnected.
+- Every jump reports where the position came from (chapter, web, or device) and can be undone. If you turned pages while waiting for a sync result, the plugin asks before jumping.
+- Two-way sync for highlights and notes with the website (KOReader 2024.04 or newer, reflowable books downloaded from Tàng Thư).
+- **Reading statistics** right on your e-reader and on the web, including **sleep screen** support (see below).
+- While signed in, the built-in "Progress sync" is disabled *in memory only* when it points to the same Tàng Thư server. Removing the plugin restores Progress sync as before.
 
-## Cài đặt
+## Installation
 
-### Cách 1: qua App Store (khuyên dùng)
+### Option 1: via App Store (recommended)
 
-1. Cài [App Store cho KOReader](https://github.com/omer-faruq/appstore.koplugin) nếu chưa có: chép thư mục `appstore.koplugin` vào `koreader/plugins/` rồi khởi động lại KOReader.
-2. Mở **Tools (biểu tượng cờ lê) › App Store**, tìm **tangthu** rồi bấm **Install**.
-   - Nếu không thấy trong kết quả tìm kiếm, chọn **Install plugin from URL** và nhập `itlvd/tangthu.koplugin`.
-3. Khởi động lại KOReader.
+1. Install [App Store for KOReader](https://github.com/omer-faruq/appstore.koplugin) if you don't have it yet: copy `appstore.koplugin` into `koreader/plugins/` and restart KOReader.
+2. Open **Tools (wrench icon) › App Store**, search for **tangthu**, and tap **Install**.
+   - If it doesn't appear in search results, choose **Install plugin from URL** and enter `itlvd/tangthu.koplugin`.
+3. Restart KOReader.
 
-Về sau App Store sẽ báo khi có bản mới.
+App Store will notify you whenever a new version is released.
 
-### Cách 2: cài thủ công
+### Option 2: manual installation
 
-1. Tải `tangthu.koplugin.zip` ở trang [Releases](https://github.com/itlvd/tangthu.koplugin/releases/latest).
-2. Giải nén vào thư mục `plugins` của KOReader, giữ nguyên thư mục `tangthu.koplugin`:
+1. Download `tangthu.koplugin.zip` from the [Releases](https://github.com/itlvd/tangthu.koplugin/releases/latest) page.
+2. Extract it into KOReader's `plugins` folder, keeping the `tangthu.koplugin` directory intact:
 
-   | Máy | Thư mục |
+   | Device | Folder |
    |---|---|
    | Kindle | `/mnt/us/koreader/plugins/` |
    | Kobo | `/mnt/onboard/.adds/koreader/plugins/` |
    | PocketBook | `/mnt/ext1/applications/koreader/plugins/` |
-   | Android | `koreader/plugins/` trong bộ nhớ trong |
+   | Android | `koreader/plugins/` in internal storage |
 
-3. Khởi động lại KOReader.
+3. Restart KOReader.
 
-## Sử dụng
+## Usage
 
-Nếu KOReader đã có danh mục OPDS Tàng Thư (có tên đăng nhập và mật khẩu), plugin tự đăng nhập ở lần mở sách đầu tiên.
+If KOReader already has a Tàng Thư OPDS catalog (with username and password), the plugin signs in automatically the first time you open a book.
 
-Nếu chưa, bấm **Công cụ › Đồng bộ Tàng Thư** (hoặc vào **Công cụ › Tàng Thư › Đăng nhập Tàng Thư…**) và nhập địa chỉ trang, tên đăng nhập, mật khẩu OPDS (xem trong Cài đặt cá nhân trên web).
+Otherwise, tap **Tools › Sync Tàng Thư** (or go to **Tools › Tàng Thư › Sign in to Tàng Thư…**) and enter your site URL, username, and OPDS password (found in Account Settings on the web).
 
-Để đồng bộ chỉ bằng một thao tác mà không cần mở menu, chọn cử chỉ nhanh trong **Cài đặt › Chạm và cử chỉ › Cử chỉ đồng bộ Tàng Thư** (hoặc **Công cụ › Tàng Thư › Cử chỉ đồng bộ nhanh**). Các thao tác *Tàng Thư: đồng bộ ngay* (dùng được ở cả thư viện lẫn khi đọc sách), *Gửi vị trí của máy này*, *Lấy vị trí mới nhất* cũng gán được tự do trong Trình quản lý cử chỉ (Gesture manager).
+To sync with a single gesture without opening the menu, choose a quick gesture in **Settings › Taps and gestures › Tàng Thư sync gesture** (or **Tools › Tàng Thư › Quick sync gesture**). The actions *Tàng Thư: sync now* (available in both the file manager and reader), *Tàng Thư: upload position and highlights*, and *Tàng Thư: fetch latest position and highlights* can also be freely assigned in Gesture manager.
 
-## Thống kê đọc
+## Reading Statistics
 
-Menu **Công cụ › Tàng Thư › Thống kê đọc** (có cả khi đang đọc sách lẫn ở trình quản lý file). Số liệu lấy từ **Thống kê đọc có sẵn của KOReader** (Công cụ › Thống kê đọc phải đang bật), gộp với các máy đọc khác và thời gian đọc trên web Tàng Thư của cùng tài khoản. Trang web có cùng các số liệu này ở menu tài khoản › **Thống kê đọc**.
+Open **Tools › Tàng Thư › Reading statistics** (available both while reading and in the file manager). Data comes from **KOReader's built-in Reading statistics** (Tools › Reading statistics must be enabled), merged with your other devices and Tàng Thư web reading time on the same account.
 
-Cửa sổ thống kê có các thẻ (vuốt trái/phải để chuyển, vuốt xuống để đóng):
+The statistics window has the following tabs (swipe left/right to switch, swipe down to close):
 
-- **Tổng quan**: 7 ngày qua (biểu đồ, chạm để đổi thời gian ↔ số trang, so với 7 ngày trước), chuỗi ngày và chuỗi tuần đọc liên tiếp, năm nay, mục tiêu năm, thành tích, tổng cộng.
-- **Năm**: giờ đọc, số ngày đọc, số trang, sách đọc xong; biểu đồ 12 tháng (chạm một cột để xem sách đọc trong tháng); danh sách sách đã đọc và đã đọc xong.
-- **Lịch**: lịch tháng tô theo thời gian đọc mỗi ngày, khung đậm là chuỗi dài nhất; chuỗi hiện tại và dài nhất.
-- **Thói quen**: bản đồ nhiệt các tuần gần đây, giờ trong ngày và thứ trong tuần hay đọc nhất.
-- **Kỷ lục**: ngày đọc lâu nhất, nhiều trang nhất, chuỗi dài nhất, các mốc giờ đọc (1, 5, 10, 25, 50, 100… giờ).
-- **Sách**: sách đang đọc (hoặc đọc gần nhất): % đã đọc, tốc độ (trang/giờ), thời gian còn lại, ngày dự kiến đọc xong, chương này còn bao lâu, 14 ngày qua.
-- **Thành tích**: 45 thành tích (sách đọc xong, giờ đọc, số trang, chuỗi ngày, cú đêm, dậy sớm…), có ngày đạt và tiến độ của cái chưa đạt. Thành tích mới được báo khi đóng sách.
-- **Mục tiêu năm**: số cuốn muốn đọc xong trong năm, dùng chung với trang web.
+- **Overview**: last 7 days (chart, tap to toggle time ↔ pages, vs previous 7 days), daily and weekly streaks, this year, yearly goal, achievements, and all-time totals.
+- **Year**: hours read, reading days, pages, books finished; 12-month bar chart (tap a bar to view books read that month); lists of books read and finished.
+- **Calendar**: monthly calendar shaded by daily reading time, with the longest streak framed; current and best streaks.
+- **Habits**: recent weeks heatmap, most active time of day, and most active day of the week.
+- **Records**: longest reading day, most pages in a day, longest streaks, and hour milestones (1, 5, 10, 25, 50, 100… hrs).
+- **Book**: current (or last read) book: progress %, reading pace (pages/hr), estimated time left, estimated finish date, time left in chapter, and last 14 days.
+- **Achievements**: 45 achievements (books finished, hours read, pages, streaks, Night Owl, Early Bird…), with unlock dates and progress for locked ones. Newly unlocked achievements are announced when closing a book.
+- **Yearly goal**: target number of books to finish this year, synced with the website.
 
-Một cuốn được tính là **đọc xong** khi đọc tới 99 % hoặc khi đặt trạng thái sách là *Đã đọc xong* trong KOReader.
+A book counts as **finished** once it reaches 99% progress or when its status is set to *Finished* in KOReader.
 
-### Màn hình ngủ
+### Sleep Screen
 
-**Thống kê đọc › Màn hình ngủ › Dùng thống kê đọc làm màn hình ngủ**. Tắt mục này thì màn hình ngủ trước đó được dùng lại.
+**Reading statistics › Sleep screen › Use reading statistics as sleep screen**. Turning it off restores your previous sleep screen.
 
-- **Nội dung**: tổng quan, sách đang đọc, lịch đọc, thói quen, kỷ lục, hoặc ngẫu nhiên mỗi lần.
-- **Nền**: nền trắng (theo chế độ đêm), hoặc **ảnh bìa sách kèm thẻ thống kê** (% đã đọc, ngày dự kiến xong, hôm nay, 7 ngày, chuỗi, mục tiêu năm).
-- **Xem thử** để xem ngay mà không cần tắt máy.
+- **Content**: overview, current book, calendar, habits, records, or random each time.
+- **Background**: white background (follows night mode), or **book cover + stats card** (progress %, estimated finish date, today, 7 days, streak, yearly goal).
+- **Preview** lets you preview immediately without suspending the device.
 
-Thông điệp màn hình ngủ và cử chỉ mở khoá của KOReader vẫn hoạt động như bình thường. Nếu gỡ plugin khi đang dùng nó làm màn hình ngủ, hãy chọn lại màn hình ngủ khác trong Cài đặt › Màn hình › Màn hình ngủ.
+KOReader's sleep screen message and unlock gestures keep working normally. If you remove the plugin while using it as your sleep screen, select another sleep screen in Settings › Screen › Sleep screen.
 
-### Đồng bộ thống kê
+### Statistics Sync
 
-Khi bật tự động đồng bộ, thống kê chạy nền tối đa mỗi giờ lúc về thư viện sau khi đóng sách hoặc khi mở màn hình thống kê. Chọn **Đồng bộ thống kê ngay** để gửi và lấy dữ liệu bất kỳ lúc nào. Plugin dùng địa chỉ trang Tàng Thư đã cấu hình và gộp các dữ liệu cần đồng bộ vào một request nếu máy chủ hỗ trợ.
+When auto-sync is enabled, statistics sync in the background at most once per hour when returning to the file manager after closing a book or when opening the statistics window. Tap **Sync statistics now** to upload and fetch at any time. The plugin uses your configured Tàng Thư site URL and batches all sync payloads into a single request when supported by the server.
 
-Các thao tác *Thống kê đọc*, *Thống kê sách đang đọc* và *Thành tích đọc* cũng gán được vào cử chỉ.
+The actions *Tàng Thư: reading statistics*, *Tàng Thư: current book statistics*, and *Tàng Thư: reading achievements* can also be assigned to gestures.

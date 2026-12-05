@@ -158,7 +158,7 @@ function P:statsContext(quick, cached)
         local fresh = self:statsContext()
         for k, v in pairs(fresh) do ctx[k] = v end
         window:refresh()
-        self:toast("Đã tải lại số liệu thống kê.")
+        self:toast("Reading statistics reloaded.")
     end
     ctx.on_achievements_seen = function(unlocked)
         for _, it in ipairs(unlocked) do self.settings.seen_achievements[it.def.id] = true end
@@ -170,7 +170,7 @@ end
 function P:statsAvailable(interactive)
     if Source.hasDb() then return true end
     if interactive then
-        info("Chưa có số liệu đọc.\nHãy bật Thống kê đọc có sẵn của KOReader (Công cụ › Thống kê đọc › Bật), đọc vài trang rồi mở lại.")
+        info("No reading statistics yet.\nPlease enable KOReader's built-in Reading statistics (Tools › Reading statistics › Enable), read a few pages, then try again.")
     end
     return false
 end
@@ -180,7 +180,7 @@ function P:showStats(tab)
     local ok, ctx = pcall(self.statsContext, self)
     if not ok then
         logger.warn("Tàng Thư: statistics failed", ctx)
-        info("Không đọc được số liệu thống kê.")
+        info("Could not read statistics data.")
         return
     end
     if tab == "achievements" then
@@ -205,10 +205,10 @@ function P:goalDialog(window)
     local SpinWidget = require("ui/widget/spinwidget")
     local current = self.settings.goal and self.settings.goal.books or 0
     UIManager:show(SpinWidget:new{
-        title_text = "Mục tiêu đọc năm nay",
-        info_text = "Số cuốn sách muốn đọc xong trong năm (0 = không đặt). Mục tiêu được dùng chung với trang web Tàng Thư.",
+        title_text = "Yearly Reading Goal",
+        info_text = "Number of books to finish this year (0 = no goal). Shared with the Tàng Thư website.",
         value = current > 0 and current or 12, value_min = 0, value_max = 1000, value_step = 1, value_hold_step = 10,
-        unit = "cuốn", ok_text = "Lưu", cancel_text = "Huỷ",
+        unit = "books", ok_text = "Save", cancel_text = "Cancel",
         callback = function(spin)
             self.settings.goal = { books = spin.value, updated = os.time() }
             self.settings.goal_dirty = true
@@ -243,7 +243,7 @@ function P:announceAchievements()
     self.settings.known_achievements = now_known
     self:save()
     if #fresh > 0 then
-        self:toast("Thành tích mới: " .. table.concat(fresh, ", "))
+        self:toast((#fresh > 1 and "New achievements: " or "New achievement: ") .. table.concat(fresh, ", "))
     end
 end
 
@@ -296,7 +296,7 @@ end
 function P:syncStats(fetch, interactive)
     if interactive then
         if not self:statsSyncOn() then
-            info("Hãy đăng nhập Tàng Thư và bật đồng bộ thống kê.")
+            info("Please sign in to Tàng Thư and enable statistics sync.")
             return
         end
         return self:manualSync{ stats = true, fetch_stats = fetch }
@@ -427,7 +427,7 @@ function P:previewSleep()
     local ok, w = pcall(self.statsSleepWidget, self)
     if not ok then
         logger.warn("Tàng Thư: sleep preview failed", w)
-        info("Không vẽ được màn hình ngủ.")
+        info("Could not render sleep screen.")
         return
     end
     local InputContainer = require("ui/widget/container/inputcontainer")
@@ -448,11 +448,11 @@ end
 -- ---- menu -----------------------------------------------------------------------------------------
 
 local SLEEP_CONTENTS = {
-    { "overview", "Tổng quan" }, { "book", "Sách đang đọc" }, { "calendar", "Lịch đọc" },
-    { "habits", "Thói quen" }, { "records", "Kỷ lục" }, { "random", "Ngẫu nhiên mỗi lần" },
+    { "overview", "Overview" }, { "book", "Current book" }, { "calendar", "Calendar" },
+    { "habits", "Habits" }, { "records", "Records" }, { "random", "Random each time" },
 }
 local SLEEP_BACKGROUNDS = {
-    { "white", "Nền trắng (theo chế độ đêm)" }, { "cover", "Ảnh bìa sách + thẻ thống kê" },
+    { "white", "White background (follows night mode)" }, { "cover", "Book cover + stats card" },
 }
 
 function P:statsMenu()
@@ -468,15 +468,15 @@ function P:statsMenu()
         return items
     end
     return {
-        { text = "Tổng quan", callback = function() self:showStats("overview") end },
-        { text = "Năm và các tháng", callback = function() self:showStats("year") end },
-        { text = "Lịch đọc và chuỗi ngày", callback = function() self:showStats("calendar") end },
-        { text = "Thói quen đọc", callback = function() self:showStats("habits") end },
-        { text = "Kỷ lục", callback = function() self:showStats("records") end },
-        { text = "Thành tích", callback = function() self:showStats("achievements") end },
+        { text = "Overview", callback = function() self:showStats("overview") end },
+        { text = "Year and months", callback = function() self:showStats("year") end },
+        { text = "Calendar and streaks", callback = function() self:showStats("calendar") end },
+        { text = "Reading habits", callback = function() self:showStats("habits") end },
+        { text = "Records", callback = function() self:showStats("records") end },
+        { text = "Achievements", callback = function() self:showStats("achievements") end },
         {
             text_func = function()
-                return self:hasDocument() and "Sách đang đọc" or "Sách đọc gần nhất"
+                return self:hasDocument() and "Current book" or "Last read book"
             end,
             enabled_func = function() return self:hasDocument() or self.settings.last_book ~= nil end,
             callback = function() self:showStats("book") end,
@@ -485,7 +485,7 @@ function P:statsMenu()
         {
             text_func = function()
                 local g = self.settings.goal and self.settings.goal.books or 0
-                return g > 0 and ("Mục tiêu năm: " .. g .. " cuốn") or "Mục tiêu năm: chưa đặt"
+                return g > 0 and ("Yearly goal: " .. g .. (g == 1 and " book" or " books")) or "Yearly goal: not set"
             end,
             keep_menu_open = true,
             callback = function(touchmenu)
@@ -493,21 +493,21 @@ function P:statsMenu()
             end,
         },
         {
-            text = "Màn hình ngủ",
+            text = "Sleep screen",
             sub_item_table = {
                 {
-                    text = "Dùng thống kê đọc làm màn hình ngủ",
+                    text = "Use reading statistics as sleep screen",
                     checked_func = function() return self:sleepOn() end,
                     callback = function() self:setSleep(not self:sleepOn()) end,
                     separator = true,
                 },
-                { text = "Nội dung", sub_item_table = radio(SLEEP_CONTENTS, "sleep_content") },
-                { text = "Nền", sub_item_table = radio(SLEEP_BACKGROUNDS, "sleep_background"), separator = true },
-                { text = "Xem thử", callback = function() self:previewSleep() end },
+                { text = "Content", sub_item_table = radio(SLEEP_CONTENTS, "sleep_content") },
+                { text = "Background", sub_item_table = radio(SLEEP_BACKGROUNDS, "sleep_background"), separator = true },
+                { text = "Preview", callback = function() self:previewSleep() end },
             },
         },
         {
-            text = "Đồng bộ thống kê với web Tàng Thư",
+            text = "Sync statistics with Tàng Thư web",
             checked_func = function() return self.settings.sync_stats ~= false end,
             callback = function()
                 self.settings.sync_stats = self.settings.sync_stats == false
@@ -515,18 +515,18 @@ function P:statsMenu()
             end,
         },
         {
-            text = "Đồng bộ thống kê ngay",
+            text = "Sync statistics now",
             enabled_func = function() return self:signedIn() end,
             callback = function() self:syncStats(true, true) end,
         },
         {
-            text = "Đọc lại toàn bộ số liệu",
+            text = "Rescan all statistics",
             callback = function()
                 self:flushReadingSession()
                 if Source.refresh(true) then
                     Source.cache().meta.uploaded_full = nil -- next upload sends everything
                     Source.save()
-                    self:toast("Đã đọc lại số liệu thống kê.")
+                    self:toast("Reading statistics rescanned.")
                 else
                     self:statsAvailable(true)
                 end
@@ -537,11 +537,11 @@ end
 
 function P:registerStatsActions(Dispatcher)
     Dispatcher:registerAction("tangthu_stats", { category = "none", event = "TangThuStats",
-        title = "Tàng Thư: thống kê đọc", general = true })
+        title = "Tàng Thư: reading statistics", general = true })
     Dispatcher:registerAction("tangthu_stats_book", { category = "none", event = "TangThuStatsBook",
-        title = "Tàng Thư: thống kê sách đang đọc", reader = true })
+        title = "Tàng Thư: current book statistics", reader = true })
     Dispatcher:registerAction("tangthu_achievements", { category = "none", event = "TangThuAchievements",
-        title = "Tàng Thư: thành tích đọc", general = true })
+        title = "Tàng Thư: reading achievements", general = true })
 end
 
 function P:onTangThuStats() self:showStats("overview") return true end

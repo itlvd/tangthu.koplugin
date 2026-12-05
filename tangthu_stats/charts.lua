@@ -235,11 +235,11 @@ to today, one column per week (Monday on top), shaded by time read.
 M.Heatmap = Widget:extend{ width = 300, model = nil, cell = nil, size = 11 }
 
 function M.Heatmap:init()
-    local label_w = text("T7", self.size):getSize().w + Screen:scaleBySize(4)
+    local label_w = text("Wed", self.size):getSize().w + Screen:scaleBySize(4)
     self.label_w = label_w
     self.cell = self.cell or Screen:scaleBySize(14)
     self.weeks = math.max(4, math.floor((self.width - label_w) / self.cell))
-    self.month_h = text("Th12", self.size):getSize().h + Screen:scaleBySize(2)
+    self.month_h = text("Dec", self.size):getSize().h + Screen:scaleBySize(2)
     self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = self.month_h + self.cell * 7 }
     local T = self.model.today_num
     self.last_week = Data.weekOf(T)

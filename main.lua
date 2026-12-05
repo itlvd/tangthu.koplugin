@@ -97,14 +97,14 @@ end
 
 local SYNC_ACTION = "tangthu_sync"
 local SYNC_GESTURES = {
-    { "double_tap_top_right_corner", "Chạm đúp góc trên phải" },
-    { "double_tap_top_left_corner", "Chạm đúp góc trên trái" },
-    { "double_tap_bottom_right_corner", "Chạm đúp góc dưới phải" },
-    { "double_tap_bottom_left_corner", "Chạm đúp góc dưới trái" },
-    { "hold_top_right_corner", "Giữ góc trên phải" },
-    { "hold_top_left_corner", "Giữ góc trên trái" },
-    { "hold_bottom_right_corner", "Giữ góc dưới phải" },
-    { "hold_bottom_left_corner", "Giữ góc dưới trái" },
+    { "double_tap_top_right_corner", "Double tap top right corner" },
+    { "double_tap_top_left_corner", "Double tap top left corner" },
+    { "double_tap_bottom_right_corner", "Double tap bottom right corner" },
+    { "double_tap_bottom_left_corner", "Double tap bottom left corner" },
+    { "hold_top_right_corner", "Hold top right corner" },
+    { "hold_top_left_corner", "Hold top left corner" },
+    { "hold_bottom_right_corner", "Hold bottom right corner" },
+    { "hold_bottom_left_corner", "Hold bottom left corner" },
 }
 
 local function syncGestureLabel(id)
@@ -278,7 +278,7 @@ end
 
 function TangThu:background(work, done, finished)
     local msg = InfoMessage:new{
-        text = "Tàng Thư: đang đồng bộ…", show_icon = false,
+        text = "Tàng Thư: syncing…", show_icon = false,
         modal = false, dismissable = false,
     }
     UIManager:show(msg)
@@ -355,7 +355,7 @@ function TangThu:rawRequest(method, path, body, site, username, userkey, timeout
     socketutil:reset_timeout()
     if resp_headers == nil then
         logger.warn("Tàng Thư: network error", status or code)
-        return nil, "Không kết nối được với Tàng Thư."
+        return nil, "Could not connect to Tàng Thư."
     end
     local ok, decoded = pcall(JSON.decode, table.concat(sink))
     if not ok or type(decoded) ~= "table" then decoded = {} end
@@ -405,7 +405,7 @@ function TangThu:signIn(site, username, password, quiet, done)
     site = siteOf(site)
     username = username and util.trim(username):lower()
     if not site or not username or username == "" or not password or password == "" then
-        if not quiet then info("Hãy nhập địa chỉ Tàng Thư, tên đăng nhập và mật khẩu OPDS.") end
+        if not quiet then info("Please enter the Tàng Thư URL, username, and OPDS password.") end
         done(false)
         return
     end
@@ -426,17 +426,17 @@ function TangThu:signIn(site, username, password, quiet, done)
                 self.settings.site, self.settings.username, self.settings.userkey = site, username, userkey
                 self:save()
                 self:takeOverKOSync()
-                if not quiet then info(T("Đã kết nối Tàng Thư: %1 @ %2.", username, hostOf(site))) end
+                if not quiet then info(T("Connected to Tàng Thư: %1 @ %2.", username, hostOf(site))) end
                 done(true)
                 return
             end
             if not quiet then
                 if code == 200 then
-                    info("Địa chỉ này không phải máy chủ Tàng Thư.")
+                    info("This address is not a Tàng Thư server.")
                 elseif code then
-                    info(body.message or T("Tàng Thư trả lỗi %1.", code))
+                    info(body.message or T("Tàng Thư returned error %1.", code))
                 else
-                    info(body or "Không chạy được đồng bộ nền.")
+                    info(body or "Could not run background sync.")
                 end
             end
             done(false)
@@ -457,7 +457,7 @@ function TangThu:signInFromOPDS(quiet, done)
                 self:signIn(server.url, server.username, server.password, true, function(signed)
                     if signed then
                         if not quiet then
-                            info(T("Đã dùng tài khoản OPDS %1 @ %2.", self.settings.username, hostOf(self.settings.site)))
+                            info(T("Signed in with OPDS account %1 @ %2.", self.settings.username, hostOf(self.settings.site)))
                         end
                         if done then done(true) end
                     elseif not self.closed then
@@ -467,7 +467,7 @@ function TangThu:signInFromOPDS(quiet, done)
                 return
             end
         end
-        if not quiet then info("Không tìm thấy danh mục OPDS Tàng Thư nào dùng được trong KOReader.") end
+        if not quiet then info("No working Tàng Thư OPDS catalog found in KOReader.") end
         if done then done(false) end
     end
     tryNext()
@@ -476,16 +476,16 @@ end
 function TangThu:signInDialog(touchmenu)
     local dialog
     dialog = MultiInputDialog:new{
-        title = "Đăng nhập Tàng Thư",
+        title = "Sign in to Tàng Thư",
         fields = {
-            { text = self.settings.site or "https://", hint = "Địa chỉ Tàng Thư (https://...)" },
-            { text = self.settings.username or "", hint = "Tên đăng nhập" },
-            { text = "", hint = "Mật khẩu OPDS (trong Cài đặt cá nhân)", text_type = "password" },
+            { text = self.settings.site or "https://", hint = "Tàng Thư URL (https://...)" },
+            { text = self.settings.username or "", hint = "Username" },
+            { text = "", hint = "OPDS password (in Account Settings)", text_type = "password" },
         },
         buttons = {{
-            { text = "Huỷ", id = "close", callback = function() UIManager:close(dialog) end },
+            { text = "Cancel", id = "close", callback = function() UIManager:close(dialog) end },
             {
-                text = "Đăng nhập",
+                text = "Sign in",
                 is_enter_default = true,
                 callback = function()
                     local f = dialog:getFields()
@@ -517,7 +517,7 @@ function TangThu:signOut()
     self.settings.site, self.settings.username, self.settings.userkey = nil, nil, nil
     self:clearSyncData()
     self:save()
-    info("Đã đăng xuất. Progress sync có sẵn sẽ hoạt động lại từ lần mở sách sau.")
+    info("Signed out. Built-in Progress sync will resume the next time you open a book.")
 end
 
 -- ---- progress --------------------------------------------------------------------
@@ -534,12 +534,12 @@ local function describe(body)
     if not where or where == "" then
         where = T("%1%", Math.round((body.percentage or 0) * 100))
     end
-    return T("%1 (từ %2)", where, body.device or "?")
+    return T("%1 (from %2)", where, body.device or "?")
 end
 
 function TangThu:applyPosition(body, job)
     if not body.progress then
-        if job.interactive then return "Chưa có vị trí nào được lưu cho sách này." end
+        if job.interactive then return "No saved position for this book yet." end
         return
     end
     if body.device_id == self.device_id or body.progress == self:position() then return end
@@ -557,13 +557,13 @@ function TangThu:applyPosition(body, job)
     local moved = self.page_revision ~= job.page_revision or self:position() ~= job.position
     if not moved and (job.interactive or self.settings.silent_jump) then
         jump()
-        return "Đã đồng bộ: " .. describe(body)
+        return "Synced: " .. describe(body)
     else
         UIManager:show(ConfirmBox:new{
-            text = "Có vị trí đọc mới hơn. Nhảy tới?\n" .. describe(body),
-            ok_text = "Nhảy tới",
+            text = "A newer reading position is available. Jump there?\n" .. describe(body),
+            ok_text = "Jump",
             ok_callback = function()
-                if jump() then toast("Đã đồng bộ: " .. describe(body)) end
+                if jump() then toast("Synced: " .. describe(body)) end
             end,
         })
     end
@@ -818,7 +818,7 @@ function TangThu:handleSync(job, payload, highlights, result)
     local interactive = job.interactive and current
     if not result or result.error then
         if interactive then
-            toast(result and result.error.message or "Chưa đồng bộ được với Tàng Thư. Hãy thử lại.")
+            toast(result and result.error.message or "Could not sync with Tàng Thư. Please try again.")
         end
         return
     end
@@ -836,7 +836,7 @@ function TangThu:handleSync(job, payload, highlights, result)
         end
         failure = failure or err
     end
-    if sent_position and not job.pull then notices[#notices + 1] = "Đã gửi vị trí đọc lên Tàng Thư." end
+    if sent_position and not job.pull then notices[#notices + 1] = "Reading position uploaded to Tàng Thư." end
     if payload.progress then self:save() end
     if current and job.pull and result.pull and not result.pull.error then
         notices[#notices + 1] = self:applyPosition(result.pull, job)
@@ -848,23 +848,23 @@ function TangThu:handleSync(job, payload, highlights, result)
         elseif not result.annotations.error then
             if self:applyHighlights(result.annotations, payload.annotations, highlights,
                     current and job.pull and self:highlightsOn()) then
-                notices[#notices + 1] = "Highlight đã được cập nhật từ web."
+                notices[#notices + 1] = "Highlights updated from web."
             elseif not job.pull then
-                notices[#notices + 1] = "Đã gửi highlight và ghi chú lên Tàng Thư."
+                notices[#notices + 1] = "Highlights and notes uploaded to Tàng Thư."
             end
         end
     end
     if job.stats_plan and self:statsSyncOn() and self:applyStatsResult(job.stats_plan, result) then
-        notices[#notices + 1] = "Thống kê đọc đã được cập nhật."
+        notices[#notices + 1] = "Reading statistics updated."
         if current and job.stats_updated then job.stats_updated() end
     end
     failure = failure or (result.pull and result.pull.error)
         or (result.annotations and result.annotations.error)
         or (result.stats and result.stats.error) or (result.stats_remote and result.stats_remote.error)
     if interactive and failure then
-        notices[#notices + 1] = failure.message or "Chưa đồng bộ được toàn bộ dữ liệu."
+        notices[#notices + 1] = failure.message or "Could not sync all data."
     elseif interactive and #notices == 0 then
-        notices[1] = "Đã đồng bộ với Tàng Thư."
+        notices[1] = "Synced with Tàng Thư."
     end
     if #notices > 0 and not self.suspended then toast(table.concat(notices, "\n")) end
 end
@@ -938,7 +938,7 @@ function TangThu:sync(options)
             if job.stats_plan and options.interactive then self:flushReadingSession() end
         end
         if not next(payload) and not job.stats_plan then
-            if options.interactive and not self.suspended then toast("Đã đồng bộ với Tàng Thư.") end
+            if options.interactive and not self.suspended then toast("Synced with Tàng Thư.") end
             finish()
             return
         end
@@ -963,7 +963,7 @@ end
 
 function TangThu:manualSync(options)
     if not self:signedIn() then
-        info("Hãy đăng nhập Tàng Thư trước (menu Tàng Thư).")
+        info("Please sign in to Tàng Thư first (Tàng Thư menu).")
         return true
     end
     local document, session = self.ui.document, shared.session
@@ -1010,7 +1010,7 @@ function TangThu:onReaderReady()
         self:save()
         self:signInFromOPDS(true, function(signed)
             if signed and not self.closed then
-                toast(T("Tàng Thư: đã đăng nhập (%1).", self.settings.username))
+                toast(T("Tàng Thư: signed in (%1).", self.settings.username))
                 self:syncAll()
             end
         end)
@@ -1067,9 +1067,9 @@ function TangThu:onCloseWidget()
 end
 
 function TangThu:onDispatcherRegisterActions()
-    Dispatcher:registerAction("tangthu_sync", { category = "none", event = "TangThuSync", title = "Tàng Thư: đồng bộ ngay", general = true })
-    Dispatcher:registerAction("tangthu_push", { category = "none", event = "TangThuPush", title = "Tàng Thư: gửi vị trí và highlight của máy này", reader = true })
-    Dispatcher:registerAction("tangthu_pull", { category = "none", event = "TangThuPull", title = "Tàng Thư: lấy vị trí và highlight mới nhất", reader = true })
+    Dispatcher:registerAction("tangthu_sync", { category = "none", event = "TangThuSync", title = "Tàng Thư: sync now", general = true })
+    Dispatcher:registerAction("tangthu_push", { category = "none", event = "TangThuPush", title = "Tàng Thư: upload position and highlights", reader = true })
+    Dispatcher:registerAction("tangthu_pull", { category = "none", event = "TangThuPull", title = "Tàng Thư: fetch latest position and highlights", reader = true })
     self:registerStatsActions(Dispatcher)
 end
 
@@ -1136,14 +1136,14 @@ end
 
 function TangThu:syncGestureMenuTitle(prefix)
     local cur = self:currentSyncGesture()
-    if not cur then return prefix .. ": Tắt" end
-    return prefix .. ": " .. (syncGestureLabel(cur) or "Tùy chỉnh")
+    if not cur then return prefix .. ": Off" end
+    return prefix .. ": " .. (syncGestureLabel(cur) or "Custom")
 end
 
 function TangThu:writeSyncGesture(gesture_id, touchmenu)
     local g, settings_data = self:gesturePlugin()
     if not g then
-        info("Hãy bật plugin Gestures (Cài đặt › Chạm và cử chỉ) để dùng cử chỉ đồng bộ nhanh.")
+        info("Please enable the Gestures plugin (Settings › Taps and gestures) to use quick sync gestures.")
         return false
     end
     local cur_scope, other_scope = self:gestureScopes()
@@ -1175,9 +1175,9 @@ function TangThu:writeSyncGesture(gesture_id, touchmenu)
     if settings_data.flush then settings_data:flush() end
     if touchmenu and not self.closed then touchmenu:updateItems() end
     if gesture_id then
-        toast("Đã đặt cử chỉ đồng bộ: " .. (syncGestureLabel(gesture_id) or gesture_id) .. ".")
+        toast("Sync gesture set: " .. (syncGestureLabel(gesture_id) or gesture_id) .. ".")
     else
-        toast("Đã tắt cử chỉ đồng bộ nhanh.")
+        toast("Quick sync gesture turned off.")
     end
     return true
 end
@@ -1185,7 +1185,7 @@ end
 function TangThu:setSyncGesture(gesture_id, touchmenu)
     local g, settings_data = self:gesturePlugin()
     if not g then
-        info("Hãy bật plugin Gestures (Cài đặt › Chạm và cử chỉ) để dùng cử chỉ đồng bộ nhanh.")
+        info("Please enable the Gestures plugin (Settings › Taps and gestures) to use quick sync gestures.")
         return
     end
     if not gesture_id then
@@ -1199,8 +1199,8 @@ function TangThu:setSyncGesture(gesture_id, touchmenu)
     if conflict then
         local label = syncGestureLabel(gesture_id) or gesture_id
         UIManager:show(ConfirmBox:new{
-            text = T("Cử chỉ \"%1\" đang được gán cho chức năng khác.\nThay bằng đồng bộ Tàng Thư?", label),
-            ok_text = "Thay thế",
+            text = T("The \"%1\" gesture is already assigned to another action.\nReplace it with Tàng Thư sync?", label),
+            ok_text = "Replace",
             ok_callback = function() self:writeSyncGesture(gesture_id, touchmenu) end,
         })
         return
@@ -1230,7 +1230,7 @@ end
 function TangThu:syncGestureMenu()
     local items = {
         {
-            text = "Tắt",
+            text = "Off",
             radio = true,
             keep_menu_open = true,
             checked_func = function() return self:currentSyncGesture() == nil end,
@@ -1252,7 +1252,7 @@ function TangThu:syncGestureMenu()
     local cur = self:currentSyncGesture()
     if cur and not syncGestureLabel(cur) then
         items[#items + 1] = {
-            text = "Tùy chỉnh trong Trình quản lý cử chỉ",
+            text = "Custom in Gesture manager",
             radio = true,
             checked_func = function()
                 local g = self:currentSyncGesture()
@@ -1263,7 +1263,7 @@ function TangThu:syncGestureMenu()
         }
     end
     items[#items + 1] = {
-        text = "Mẹo: gán mọi cử chỉ khác trong Trình quản lý cử chỉ (Tàng Thư: đồng bộ ngay)",
+        text = "Tip: assign any other gesture in Gesture manager (Tàng Thư: sync now)",
         enabled_func = function() return false end,
     }
     return items
@@ -1273,7 +1273,7 @@ end
 
 function TangThu:addToMainMenu(menu_items)
     menu_items.tangthu_sync = {
-        text = "Đồng bộ Tàng Thư",
+        text = "Sync Tàng Thư",
         sorting_hint = "tools",
         _tangthu_pin = 1,
         callback = function()
@@ -1293,7 +1293,7 @@ function TangThu:addToMainMenu(menu_items)
     }
     if self:isTouchDevice() then
         menu_items.tangthu_sync_gesture = {
-            text_func = function() return self:syncGestureMenuTitle("Cử chỉ đồng bộ Tàng Thư") end,
+            text_func = function() return self:syncGestureMenuTitle("Tàng Thư sync gesture") end,
             sorting_hint = "taps_and_gestures",
             sub_item_table_func = function() return self:syncGestureMenu() end,
         }
@@ -1305,22 +1305,22 @@ function TangThu:menu()
     local reading = function() return self:signedIn() and self.ui.document ~= nil end
     local items = {
         {
-            text = "Đồng bộ ngay",
+            text = "Sync now",
             enabled_func = signed,
             callback = function() self:onTangThuSync() end,
         },
         {
-            text = "Lấy vị trí và highlight mới nhất",
+            text = "Fetch latest position and highlights",
             enabled_func = reading,
             callback = function() self:onTangThuPull() end,
         },
         {
-            text = "Gửi vị trí và highlight của máy này",
+            text = "Upload this device's position and highlights",
             enabled_func = reading,
             callback = function() self:onTangThuPush() end,
         },
         {
-            text = "Quay lại chỗ trước khi đồng bộ",
+            text = "Go back to position before sync",
             enabled_func = function() return self.before_jump ~= nil and self.ui.document ~= nil end,
             callback = function()
                 local back = self.before_jump
@@ -1334,22 +1334,22 @@ function TangThu:menu()
             separator = true,
         },
         {
-            text = "Thống kê đọc",
+            text = "Reading statistics",
             sub_item_table_func = function() return self:statsMenu() end,
             separator = true,
         },
     }
     if self:isTouchDevice() then
         items[#items + 1] = {
-            text_func = function() return self:syncGestureMenuTitle("Cử chỉ đồng bộ nhanh") end,
+            text_func = function() return self:syncGestureMenuTitle("Quick sync gesture") end,
             sub_item_table_func = function() return self:syncGestureMenu() end,
             separator = true,
         }
     end
     for _, item in ipairs{
         {
-            text = "Tự lấy về khi mở sách, bật máy hoặc có Wi-Fi",
-            help_text = "Tắt (mặc định): chỉ đồng bộ khi bạn chọn \"Đồng bộ ngay\". Khi bật, plugin lấy dữ liệu ở chế độ nền sau khi có Wi-Fi.",
+            text = "Auto-fetch on book open, wake, or Wi-Fi",
+            help_text = "Off (default): syncs only when you select \"Sync now\". When enabled, fetches data in the background once Wi-Fi is connected.",
             checked_func = function() return self.settings.auto_pull == true end,
             callback = function()
                 self.settings.auto_pull = not self.settings.auto_pull or nil
@@ -1357,8 +1357,8 @@ function TangThu:menu()
             end,
         },
         {
-            text = "Tự gửi khi đóng sách",
-            help_text = "Tắt (mặc định): chỉ gửi khi bạn chọn \"Đồng bộ ngay\". Khi bật, vị trí và highlight được gửi ở chế độ nền khi đóng sách.",
+            text = "Auto-upload on book close",
+            help_text = "Off (default): uploads only when you select \"Sync now\". When enabled, uploads position and highlights in the background when closing a book.",
             checked_func = function() return self.settings.auto_push == true end,
             callback = function()
                 self.settings.auto_push = not self.settings.auto_push or nil
@@ -1366,7 +1366,7 @@ function TangThu:menu()
             end,
         },
         {
-            text = "Đồng bộ highlight và ghi chú",
+            text = "Sync highlights and notes",
             checked_func = function() return self.settings.sync_highlights ~= false end,
             callback = function()
                 self.settings.sync_highlights = self.settings.sync_highlights == false
@@ -1374,7 +1374,7 @@ function TangThu:menu()
             end,
         },
         {
-            text = "Tự nhảy tới vị trí mới (không hỏi)",
+            text = "Jump to newer position automatically",
             checked_func = function() return self.settings.silent_jump end,
             callback = function()
                 self.settings.silent_jump = not self.settings.silent_jump
@@ -1383,10 +1383,10 @@ function TangThu:menu()
         },
         {
             text_func = function()
-                if not self.ui.kosync then return "Progress sync có sẵn: không có" end
-                if self.ui.kosync._tangthu then return "Progress sync có sẵn: đang do Tàng Thư đảm nhận" end
-                if self:replacesKOSync() then return "Progress sync có sẵn: sẽ do Tàng Thư đảm nhận khi mở sách" end
-                return "Progress sync có sẵn: dùng máy chủ khác, giữ nguyên"
+                if not self.ui.kosync then return "Built-in Progress sync: unavailable" end
+                if self.ui.kosync._tangthu then return "Built-in Progress sync: handled by Tàng Thư" end
+                if self:replacesKOSync() then return "Built-in Progress sync: will be handled by Tàng Thư when a book opens" end
+                return "Built-in Progress sync: using another server, kept active"
             end,
             enabled_func = function() return false end,
             separator = true,
@@ -1394,15 +1394,15 @@ function TangThu:menu()
         {
             text_func = function()
                 if self:signedIn() then
-                    return T("Tài khoản: %1 @ %2", self.settings.username, hostOf(self.settings.site))
+                    return T("Account: %1 @ %2", self.settings.username, hostOf(self.settings.site))
                 end
-                return "Đăng nhập Tàng Thư…"
+                return "Sign in to Tàng Thư…"
             end,
             keep_menu_open = true,
             callback = function(touchmenu) self:signInDialog(touchmenu) end,
         },
         {
-            text = "Dùng tài khoản từ danh mục OPDS",
+            text = "Use account from OPDS catalog",
             keep_menu_open = true,
             callback = function(touchmenu)
                 NetworkMgr:runWhenConnected(function()
@@ -1413,13 +1413,13 @@ function TangThu:menu()
             end,
         },
         {
-            text = "Đăng xuất",
+            text = "Sign out",
             enabled_func = signed,
             keep_menu_open = true,
             callback = function(touchmenu)
                 UIManager:show(ConfirmBox:new{
-                    text = "Đăng xuất Tàng Thư trên máy này?",
-                    ok_text = "Đăng xuất",
+                    text = "Sign out of Tàng Thư on this device?",
+                    ok_text = "Sign out",
                     ok_callback = function()
                         self:signOut()
                         touchmenu:updateItems()
