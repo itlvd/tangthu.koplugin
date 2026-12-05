@@ -8,11 +8,10 @@ adds what the built-in plugin lacks for Tàng Thư:
 
   * no setup when the Tàng Thư OPDS catalog is already in KOReader (the
     account is taken from it);
-  * automatic sync that spares the battery: while reading it only sends
-    (position and changed highlights, after a pause in page turns); the
-    latest position and highlights are fetched when a book is opened, the
-    device wakes up or Wi-Fi comes back. Queued while offline; Wi-Fi is
-    never turned on by the plugin itself;
+  * manual sync by default; optional background fetch on open or Wi-Fi
+    return, and optional background upload on book close;
+  * whenever it uses the network or changes something, a small message in
+    the middle of the screen says so;
   * jumps tell where the position comes from (chapter, web or device) and
     can be undone;
   * highlights and notes sync both ways with the website (KOReader 2024.04
@@ -40,7 +39,6 @@ local LuaSettings = require("luasettings")
 local Math = require("optmath")
 local MultiInputDialog = require("ui/widget/multiinputdialog")
 local NetworkMgr = require("ui/network/manager")
-local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local http = require("socket.http")
@@ -62,16 +60,25 @@ local TangThu = WidgetContainer:extend{
 
 require("tangthu_stats/plugin").mixin(TangThu)
 local StatsSource = require("tangthu_stats/source")
+local Net = require("tangthu_net")
 
--- Push after this many seconds without a page turn.
-local PUSH_IDLE_DELAY = 20
--- Network timeouts (block, total), like the built-in plugin: never hang the UI.
+-- The reader and file manager share settings and a single sync worker.
+local shared, pending, running = { session = {} }, {}, false
+
+-- Network timeouts (block, total) in the worker.
 local TIMEOUTS = { 3, 6 }
 -- A highlight sync carries every highlight of the book.
 local HIGHLIGHT_TIMEOUTS = { 5, 15 }
+local BATCH_TIMEOUTS = { 10, 45 }
 
 local function info(text, timeout)
     UIManager:show(InfoMessage:new{ text = text, timeout = timeout })
+end
+
+-- A short message in the middle of the screen that closes by itself: every
+-- change the plugin makes (jump, highlights, statistics) is shown this way.
+local function toast(text)
+    UIManager:show(InfoMessage:new{ text = text, timeout = 2, show_icon = false, modal = false, dismissable = false })
 end
 
 local function hostOf(url)
@@ -96,15 +103,15 @@ local function keyOf(password)
 end
 
 function TangThu:init()
-    self.settings_obj = LuaSettings:open(self.settings_file)
-    self.settings = self.settings_obj:readSetting("settings", {
-        auto_sync = true,
-        silent_jump = true,
-    })
-    self.queue = self.settings_obj:readSetting("queue", {})
-    -- Per document: highlights as of the last sync, id -> { k = pos0|pos1,
-    -- n = note, c = color }.
-    self.highlight_base = self.settings_obj:readSetting("highlights", {})
+    if not shared.settings then
+        shared.settings_obj = LuaSettings:open(self.settings_file)
+        shared.settings = shared.settings_obj:readSetting("settings", { silent_jump = true })
+        shared.queue = shared.settings_obj:readSetting("queue", {})
+        shared.highlights = shared.settings_obj:readSetting("highlights", {})
+        shared.settings.auto_sync = nil
+    end
+    self.settings_obj, self.settings = shared.settings_obj, shared.settings
+    self.queue, self.highlight_base = shared.queue, shared.highlights
     self.device_id = G_reader_settings:readSetting("device_id")
     if not self.device_id then
         self.device_id = self.settings.device_id or md5(tostring(os.time()) .. tostring(math.random()))
@@ -112,13 +119,16 @@ function TangThu:init()
         self:save()
     end
     self.last_page_turn = 0
-    self.push_task = function() self:pushChanges() end
+    self.page_revision = 0
     self.open_task = function() self:syncAll() end
     self:statsInit()
     self.ui.menu:registerToMainMenu(self)
     self:onDispatcherRegisterActions()
     -- The built-in plugin may already exist (plugins load in no fixed order).
     self:takeOverKOSync()
+    if not self.ui.document and self:active() and next(self.queue) then
+        UIManager:scheduleIn(1, self.open_task)
+    end
 end
 
 function TangThu:save()
@@ -132,8 +142,52 @@ function TangThu:signedIn()
     return self.settings.site ~= nil and self.settings.username ~= nil and self.settings.userkey ~= nil
 end
 
+-- Sends by itself on book close.
 function TangThu:active()
-    return self:signedIn() and self.settings.auto_sync
+    return self:signedIn() and self.settings.auto_push == true
+end
+
+-- Fetches by itself when a book opens, the device wakes up or Wi-Fi returns.
+function TangThu:autoPull()
+    return self:signedIn() and self.settings.auto_pull == true
+end
+
+function TangThu:toast(text) toast(text) end
+
+-- Serialize jobs across reader and file-manager instances so a close
+-- followed by an open cannot race position or highlight writes.
+local function nextJob()
+    if running or #pending == 0 then return end
+    running = true
+    local job = table.remove(pending, 1)
+    local function finish()
+        running = false
+        nextJob()
+    end
+    local ok, err = pcall(job, finish)
+    if not ok then
+        logger.warn("Tàng Thư: could not start sync", err)
+        finish()
+    end
+end
+
+local function submit(job)
+    pending[#pending + 1] = job
+    nextJob()
+end
+
+function TangThu:background(work, done, finished)
+    local msg = InfoMessage:new{
+        text = "Tàng Thư: đang đồng bộ…", show_icon = false,
+        modal = false, dismissable = false,
+    }
+    UIManager:show(msg)
+    Net.run(work, function(result)
+        UIManager:close(msg)
+        local ok, err = pcall(done, result)
+        if not ok then logger.warn("Tàng Thư: sync result failed", err) end
+        finished()
+    end)
 end
 
 -- ---- built-in Progress sync ---------------------------------------------------------
@@ -174,7 +228,7 @@ end
 
 -- Calls the kosync API. Returns the status code and the decoded body, or
 -- nil and an error message when the network failed.
-function TangThu:request(method, path, body, site, username, userkey, timeouts)
+function TangThu:rawRequest(method, path, body, site, username, userkey, timeouts)
     site = site or self.settings.site
     local headers = {
         ["accept"] = "application/vnd.koreader.v1+json",
@@ -246,54 +300,77 @@ end
 
 -- ---- sign-in ----------------------------------------------------------------------
 
-function TangThu:signIn(site, username, password, quiet)
+function TangThu:signIn(site, username, password, quiet, done)
+    done = done or function() end
     site = siteOf(site)
     username = username and util.trim(username):lower()
     if not site or not username or username == "" or not password or password == "" then
         if not quiet then info("Hãy nhập địa chỉ Tàng Thư, tên đăng nhập và mật khẩu OPDS.") end
-        return false
+        done(false)
+        return
     end
     local userkey = keyOf(password)
-    local code, body = self:request("GET", "/users/auth", nil, site, username, userkey)
-    if code == 200 and body.service == "tangthu" then
-        self.settings.site, self.settings.username, self.settings.userkey = site, username, userkey
-        self:save()
-        self:takeOverKOSync()
-        if not quiet then
-            info(T("Đã kết nối Tàng Thư: %1 @ %2.\nVị trí đọc sẽ tự đồng bộ với web và các máy khác.", username, hostOf(site)))
-        end
-        return true
-    end
-    if not quiet then
-        if code == 200 then
-            info("Địa chỉ này không phải máy chủ Tàng Thư.")
-        elseif code then
-            info(body.message or T("Tàng Thư trả lỗi %1.", code))
-        else
-            info(body)
-        end
-    end
-    return false
+    submit(function(finished)
+        local session = shared.session
+        self:background(function()
+            local code, body = self:rawRequest("GET", "/users/auth", nil, site, username, userkey)
+            return { code = code, body = body }
+        end, function(result)
+            if session ~= shared.session then done(false); return end
+            local code, body = result and result.code, result and result.body
+            if code == 200 and body.service == "tangthu" then
+                if self:signedIn() and (self.settings.site ~= site or self.settings.username ~= username) then
+                    self:clearSyncData()
+                end
+                shared.session, shared.legacy = {}, nil
+                self.settings.site, self.settings.username, self.settings.userkey = site, username, userkey
+                self:save()
+                self:takeOverKOSync()
+                if not quiet then info(T("Đã kết nối Tàng Thư: %1 @ %2.", username, hostOf(site))) end
+                done(true)
+                return
+            end
+            if not quiet then
+                if code == 200 then
+                    info("Địa chỉ này không phải máy chủ Tàng Thư.")
+                elseif code then
+                    info(body.message or T("Tàng Thư trả lỗi %1.", code))
+                else
+                    info(body or "Không chạy được đồng bộ nền.")
+                end
+            end
+            done(false)
+        end, finished)
+    end)
 end
 
 -- Signs in with the Tàng Thư catalog saved in KOReader's OPDS plugin.
-function TangThu:signInFromOPDS(quiet)
+function TangThu:signInFromOPDS(quiet, done)
     local ok, opds = pcall(LuaSettings.open, LuaSettings, DataStorage:getSettingsDir() .. "/opds.lua")
     local servers = ok and opds:readSetting("servers") or {}
-    for _, server in ipairs(servers) do
-        if server.url and server.url:match("/opds") and server.username and server.password then
-            if self:signIn(server.url, server.username, server.password, true) then
-                if not quiet then
-                    info(T("Đã dùng tài khoản OPDS %1 @ %2.", self.settings.username, hostOf(self.settings.site)))
-                end
-                return true
+    local i = 0
+    local function tryNext()
+        for n = i + 1, #servers do
+            i = n
+            local server = servers[n]
+            if server.url and server.url:match("/opds") and server.username and server.password then
+                self:signIn(server.url, server.username, server.password, true, function(signed)
+                    if signed then
+                        if not quiet then
+                            info(T("Đã dùng tài khoản OPDS %1 @ %2.", self.settings.username, hostOf(self.settings.site)))
+                        end
+                        if done then done(true) end
+                    elseif not self.closed then
+                        tryNext()
+                    end
+                end)
+                return
             end
         end
+        if not quiet then info("Không tìm thấy danh mục OPDS Tàng Thư nào dùng được trong KOReader.") end
+        if done then done(false) end
     end
-    if not quiet then
-        info("Không tìm thấy danh mục OPDS Tàng Thư nào (có tên đăng nhập và mật khẩu) trong KOReader.")
-    end
-    return false
+    tryNext()
 end
 
 function TangThu:signInDialog(touchmenu)
@@ -313,9 +390,10 @@ function TangThu:signInDialog(touchmenu)
                 callback = function()
                     local f = dialog:getFields()
                     UIManager:close(dialog)
-                    NetworkMgr:runWhenOnline(function()
-                        self:signIn(f[1], f[2], f[3])
-                        if touchmenu then touchmenu:updateItems() end
+                    NetworkMgr:runWhenConnected(function()
+                        self:signIn(f[1], f[2], f[3], false, function()
+                            if touchmenu and not self.closed then touchmenu:updateItems() end
+                        end)
                     end)
                 end,
             },
@@ -325,77 +403,30 @@ function TangThu:signInDialog(touchmenu)
     dialog:onShowKeyboard()
 end
 
-function TangThu:signOut()
-    self.settings.site, self.settings.username, self.settings.userkey = nil, nil, nil
-    self.queue = {}
-    self.highlight_base = {}
+function TangThu:clearSyncData()
+    for doc in pairs(self.queue) do self.queue[doc] = nil end
+    for doc in pairs(self.highlight_base) do self.highlight_base[doc] = nil end
     StatsSource.reset(true)
-    self.stats_unsupported = nil
+    shared.legacy = nil
+    self.highlights_unsupported, self.stats_unsupported = nil, nil
+    self.settings.goal, self.settings.goal_dirty = nil, nil
+end
+
+function TangThu:signOut()
+    shared.session = {}
+    self.settings.site, self.settings.username, self.settings.userkey = nil, nil, nil
+    self:clearSyncData()
     self:save()
     info("Đã đăng xuất. Progress sync có sẵn sẽ hoạt động lại từ lần mở sách sau.")
 end
 
--- ---- push / pull -----------------------------------------------------------------
+-- ---- progress --------------------------------------------------------------------
 
-function TangThu:enqueue(item)
-    self.queue[item.document] = item
-    self:save()
-end
-
-function TangThu:flushQueue()
-    if next(self.queue) == nil then return end
-    local changed = false
-    for doc, item in pairs(self.queue) do
-        local code = self:request("PUT", "/syncs/progress", item)
-        if code == nil then break end -- still offline
-        -- sent, or refused for good (bad data, signed out): drop it
-        if code == 200 or code == 400 or code == 401 or code == 404 then
-            self.queue[doc] = nil
-            changed = true
-        end
-    end
-    if changed then self:save() end
-end
-
-function TangThu:push(interactive)
-    if not self:signedIn() then
-        if interactive then info("Hãy đăng nhập Tàng Thư trước (menu Tàng Thư).") end
-        return
-    end
-    local doc = self:digest()
-    if not doc then return end
+function TangThu:positionItem(doc)
     local progress, percentage = self:position()
-    if not interactive and progress == self.last_pushed then return end
-    local item = {
-        document = doc,
-        progress = progress,
-        percentage = percentage,
-        device = self:deviceName(),
-        device_id = self.device_id,
-    }
-    local function send()
-        local code, body = self:request("PUT", "/syncs/progress", item)
-        if code == 200 then
-            self.last_pushed = progress
-            if self.queue[doc] then
-                self.queue[doc] = nil
-                self:save()
-            end
-            if interactive then Notification:notify("Đã gửi vị trí đọc lên Tàng Thư.") end
-            return
-        end
-        if code ~= 401 then self:enqueue(item) end
-        if interactive then
-            info(code and (body.message or T("Tàng Thư trả lỗi %1.", code)) or "Chưa gửi được (không có mạng). Vị trí sẽ được gửi khi có mạng.")
-        end
-    end
-    if interactive then
-        NetworkMgr:runWhenOnline(send)
-    elseif NetworkMgr:isOnline() then
-        send()
-    else
-        self:enqueue(item)
-    end
+    if not progress or progress == "" then return end
+    return { document = doc, progress = progress, percentage = percentage,
+        device = self:deviceName(), device_id = self.device_id }
 end
 
 local function describe(body)
@@ -406,51 +437,35 @@ local function describe(body)
     return T("%1 (từ %2)", where, body.device or "?")
 end
 
-function TangThu:pull(interactive)
-    if not self:signedIn() then
-        if interactive then info("Hãy đăng nhập Tàng Thư trước (menu Tàng Thư).") end
+function TangThu:applyPosition(body, job)
+    if not body.progress then
+        if job.interactive then return "Chưa có vị trí nào được lưu cho sách này." end
         return
     end
-    local doc = self:digest()
-    if not doc then return end
-    local function fetch()
-        self:flushQueue()
-        local code, body = self:request("GET", "/syncs/progress/" .. doc)
-        if code ~= 200 then
-            if interactive then info(code and (body.message or T("Tàng Thư trả lỗi %1.", code)) or body) end
-            return
+    if body.device_id == self.device_id or body.progress == self:position() then return end
+    if not job.interactive and (self.queue[job.digest] or (body.timestamp or 0) <= job.last_page_turn) then return end
+    local function jump()
+        if not self:isCurrent(job) or shared.session ~= job.session then return end
+        self:goTo(body.progress)
+        if job.queued and self.queue[job.digest] == job.queued then
+            self.queue[job.digest] = nil
+            self:save()
         end
-        if not body.progress then
-            if interactive then info("Chưa có vị trí nào được lưu cho sách này.") end
-            return
-        end
-        if body.device_id == self.device_id then
-            if interactive then info("Vị trí mới nhất là của chính máy này.") end
-            return
-        end
-        local current = self:position()
-        if body.progress == current then
-            if interactive then info("Đã ở đúng vị trí mới nhất.") end
-            return
-        end
-        -- Automatic pulls only move forward in time: a position saved
-        -- before the last page turned here is older than this device's.
-        if not interactive and (body.timestamp or 0) <= self.last_page_turn then return end
-        if interactive or self.settings.silent_jump then
-            self:goTo(body.progress)
-            Notification:notify("Đã đồng bộ: " .. describe(body))
-        else
-            UIManager:show(ConfirmBox:new{
-                text = "Nhảy tới vị trí đọc mới nhất?\n" .. describe(body),
-                ok_text = "Nhảy tới",
-                ok_callback = function() self:goTo(body.progress) end,
-            })
-        end
+        self.last_pushed = tostring(body.progress)
+        return true
     end
-    if interactive then
-        NetworkMgr:runWhenOnline(fetch)
-    elseif NetworkMgr:isOnline() then
-        fetch()
+    local moved = self.page_revision ~= job.page_revision or self:position() ~= job.position
+    if not moved and (job.interactive or self.settings.silent_jump) then
+        jump()
+        return "Đã đồng bộ: " .. describe(body)
+    else
+        UIManager:show(ConfirmBox:new{
+            text = "Có vị trí đọc mới hơn. Nhảy tới?\n" .. describe(body),
+            ok_text = "Nhảy tới",
+            ok_callback = function()
+                if jump() then toast("Đã đồng bộ: " .. describe(body)) end
+            end,
+        })
     end
 end
 
@@ -545,11 +560,10 @@ end
 -- Syncs the highlights of the open book with the website. The server merges
 -- them and answers the book's highlights; apply = false (book closing) only
 -- sends what changed here and leaves the book as it is.
-function TangThu:syncHighlights(apply, interactive)
+function TangThu:collectHighlights(apply, doc, list)
     if not self:highlightsOn() or self.highlights_unsupported then return end
-    local list = self:highlights()
-    local doc = list and self:digest()
-    if not doc then return end
+    list = list or self:highlights()
+    if not list then return end
     local base = self.highlight_base[doc] or {}
     local id_of, synced, sent, changes = {}, {}, {}, false
     for id, b in pairs(base) do
@@ -574,17 +588,35 @@ function TangThu:syncHighlights(apply, interactive)
         end
         if not changes then return end
     end
-    local code, body = self:request("PUT", "/tangthu/annotations", { document = doc, annotations = sent, synced = synced },
-        nil, nil, nil, HIGHLIGHT_TIMEOUTS)
-    if code == 404 and body.code == nil then
-        self.highlights_unsupported = true -- a server without highlight sync
-        return
-    end
-    if code ~= 200 or type(body.annotations) ~= "table" then
-        if interactive and code ~= 404 then
-            info(code and (body.message or T("Tàng Thư trả lỗi %1.", code)) or body)
+    return { document = doc, annotations = sent, synced = synced },
+        { base = base, id_of = id_of, sent_changed = sent_changed, by_key = by_key }
+end
+
+function TangThu:applyHighlights(body, sent, snapshot, apply)
+    if type(body.annotations) ~= "table" then return end
+    local base, id_of, sent_changed = snapshot.base, snapshot.id_of, snapshot.sent_changed
+    local by_key = snapshot.by_key
+    -- The document may have been edited while the request was in flight.
+    -- Defer all incoming edits when the local snapshot changed.
+    if apply then
+        local current = {}
+        for _, a in ipairs(self:highlights() or {}) do current[highlightKey(a)] = a end
+        for _, a in ipairs(sent.annotations) do
+            local live = current[highlightKey(a)]
+            if not live or (live.note or "") ~= a.note or (live.color or "") ~= a.color then apply = false; break end
         end
-        return
+        if apply then
+            for key in pairs(current) do
+                if not by_key[key] then apply = false; break end
+            end
+            if apply then by_key = current end
+        end
+    end
+    -- A closed book's annotation objects may have changed too. Record
+    -- exactly the values acknowledged by the server.
+    if not apply then
+        by_key = {}
+        for _, a in ipairs(sent.annotations) do by_key[highlightKey(a)] = a end
     end
     local new_base, answered, redraw = {}, {}, false
     for _, r in ipairs(body.annotations) do
@@ -620,101 +652,313 @@ function TangThu:syncHighlights(apply, interactive)
             end
         end
     end
-    self.highlight_base[doc] = next(new_base) and new_base or nil
+    self.highlight_base[sent.document] = next(new_base) and new_base or nil
     self:save()
     if redraw then
         UIManager:setDirty(self.view and self.view.dialog or self.ui, "ui")
     end
-    if interactive then
-        Notification:notify(T("Đã đồng bộ %1 highlight với Tàng Thư.", #body.annotations))
+    if redraw then
+        return true
     end
 end
 
--- ---- when to sync (battery) ----------------------------------------------------------
--- Network use wakes the Wi-Fi radio, the main drain on an e-reader. So
--- while reading the plugin only sends (pushChanges: after a pause in page
--- turns, on close and on sleep); it fetches (syncAll) only when a book is
--- opened, the device wakes up or Wi-Fi comes back. Nothing happens while
--- Wi-Fi is off (positions are queued). The menu has manual push/pull.
+-- ---- background sync --------------------------------------------------------------
 
--- Full sync: queued and current position out, latest position and
--- highlights in.
+-- NetworkMgr:isOnline() can resolve a hostname synchronously. Use the
+-- connection check here and let the HTTP worker handle DNS and timeouts.
+function TangThu:connected()
+    return NetworkMgr:isConnected()
+end
+
+function TangThu:isCurrent(job)
+    return not self.closed and not self.suspended and self.ui.document == job.document
+        and self.document_digest == job.digest and self.document_session == job.document_session
+end
+
+-- Legacy servers keep working during a rolling deployment. Both wire
+-- formats return the same result structure to the UI.
+function TangThu:exchange(payload, legacy)
+    local function responseMessage(body)
+        if type(body) == "table" then return body.message end
+        return body
+    end
+    if not legacy then
+        local code, body = self:rawRequest("PUT", "/tangthu/sync", payload, nil, nil, nil, BATCH_TIMEOUTS)
+        if code ~= 404 or body.code ~= nil then
+            if code == 200 and type(body.api) == "number" and body.api >= 4 then return body end
+            return { error = { status = code, message = responseMessage(body) } }
+        end
+    end
+
+    local function part(method, path, data, timeouts)
+        local code, body = self:rawRequest(method, path, data, nil, nil, nil, timeouts)
+        if code == 200 then return body end
+        return { error = { status = code, code = type(body) == "table" and body.code,
+            message = responseMessage(body) } }
+    end
+    local result = { legacy = true, progress = {} }
+    for i, item in ipairs(payload.progress or {}) do
+        result.progress[i] = part("PUT", "/syncs/progress", item)
+        if result.progress[i].error and not result.progress[i].error.status then break end
+    end
+    if payload.pull then result.pull = part("GET", "/syncs/progress/" .. payload.pull) end
+    if payload.annotations then
+        result.annotations = part("PUT", "/tangthu/annotations", payload.annotations, HIGHLIGHT_TIMEOUTS)
+    end
+    if payload.stats then result.stats = part("PUT", "/tangthu/stats", payload.stats, BATCH_TIMEOUTS) end
+    if payload.stats_fetch then
+        result.stats_remote = part("GET", "/tangthu/stats?device_id=" .. payload.stats_fetch, nil, BATCH_TIMEOUTS)
+    end
+    return result
+end
+
+function TangThu:handleSync(job, payload, highlights, result)
+    if job.session ~= shared.session then return end
+    local current = self:isCurrent(job)
+    local interactive = job.interactive and current
+    if not result or result.error then
+        if interactive then
+            toast(result and result.error.message or "Chưa đồng bộ được với Tàng Thư. Hãy thử lại.")
+        end
+        return
+    end
+    if result.legacy then shared.legacy = true end
+    local failure, notices, sent_position = nil, {}, false
+    for i, answer in ipairs(result.progress or {}) do
+        local item = payload.progress[i]
+        local err = answer.error
+        if item and not err then sent_position = true end
+        if item and self.queue[item.document] == item then
+            if not err or err.status == 400 or err.status == 404 then
+                self.queue[item.document] = nil
+            end
+            if not err and current and item.document == job.digest then self.last_pushed = item.progress end
+        end
+        failure = failure or err
+    end
+    if sent_position and not job.pull then notices[#notices + 1] = "Đã gửi vị trí đọc lên Tàng Thư." end
+    if payload.progress then self:save() end
+    if current and job.pull and result.pull and not result.pull.error then
+        notices[#notices + 1] = self:applyPosition(result.pull, job)
+    end
+    if result.annotations then
+        if result.legacy and result.annotations.error and result.annotations.error.status == 404
+                and not result.annotations.error.code then
+            self.highlights_unsupported = true
+        elseif not result.annotations.error then
+            if self:applyHighlights(result.annotations, payload.annotations, highlights,
+                    current and job.pull and self:highlightsOn()) then
+                notices[#notices + 1] = "Highlight đã được cập nhật từ web."
+            elseif not job.pull then
+                notices[#notices + 1] = "Đã gửi highlight và ghi chú lên Tàng Thư."
+            end
+        end
+    end
+    if job.stats_plan and self:statsSyncOn() and self:applyStatsResult(job.stats_plan, result) then
+        notices[#notices + 1] = "Thống kê đọc đã được cập nhật."
+        if current and job.stats_updated then job.stats_updated() end
+    end
+    failure = failure or (result.pull and result.pull.error)
+        or (result.annotations and result.annotations.error)
+        or (result.stats and result.stats.error) or (result.stats_remote and result.stats_remote.error)
+    if interactive and failure then
+        notices[#notices + 1] = failure.message or "Chưa đồng bộ được toàn bộ dữ liệu."
+    elseif interactive and #notices == 0 then
+        notices[1] = "Đã đồng bộ với Tàng Thư."
+    end
+    if #notices > 0 and not self.suspended then toast(table.concat(notices, "\n")) end
+end
+
+function TangThu:sync(options)
+    if not self:signedIn() or self.suspended or self.closed then return end
+    local document = self.ui.document
+    if document and not self.document_digest then self.document_digest = self:digest() end
+    local digest = document and self.document_digest
+    local position = digest and self:position()
+    local job = {
+        document = document, digest = digest, document_session = self.document_session,
+        position = position, page_revision = self.page_revision, last_page_turn = self.last_page_turn,
+        session = shared.session, interactive = options.interactive, pull = options.pull,
+        stats_updated = options.stats_updated,
+    }
+    if options.push and position and (options.force_push or position ~= self.last_pushed) then
+        local item = self:positionItem(digest)
+        if item then
+            self.queue[digest] = item
+            self:save()
+        end
+    end
+    local closed_annotations
+    if options.closing then
+        -- KOReader releases the document as soon as this event returns.
+        local list = self:highlights()
+        closed_annotations = list and {}
+        for _, a in ipairs(list or {}) do
+            closed_annotations[#closed_annotations + 1] = {
+                pos0 = a.pos0, pos1 = a.pos1, text = a.text, note = a.note,
+                color = a.color, drawer = a.drawer, datetime = a.datetime,
+            }
+        end
+        if options.stats then self:flushReadingSession() end
+    end
+    if options.pull and not options.interactive then
+        if self.auto_pull_pending then return end
+        self.auto_pull_pending = true
+    end
+    local function start(finished)
+        local function finish()
+            if options.pull and not options.interactive then self.auto_pull_pending = nil end
+            finished()
+        end
+        local current = self:isCurrent(job)
+        if job.session ~= shared.session or (not current and not options.closing)
+                or (not options.interactive and not self:connected()) then
+            finish()
+            return
+        end
+        local payload = {}
+        if options.push then
+            local positions = {}
+            for _, item in pairs(self.queue) do positions[#positions + 1] = item end
+            if #positions > 0 then payload.progress = positions end
+        end
+        if options.pull then
+            payload.pull = digest
+            job.queued = digest and self.queue[digest]
+        end
+        local annotations, highlights
+        if digest and (options.push or options.pull) then
+            if not options.closing or closed_annotations then
+                annotations, highlights = self:collectHighlights(options.pull, digest, closed_annotations)
+            end
+            payload.annotations = annotations
+        end
+        if options.stats then
+            job.stats_plan = self:planStats(options.interactive, options.fetch_stats ~= false)
+            if job.stats_plan and options.interactive then self:flushReadingSession() end
+        end
+        if not next(payload) and not job.stats_plan then finish(); return end
+        self:background(function()
+            local scan
+            if job.stats_plan then
+                payload.stats, payload.stats_fetch, scan = self:prepareStats(job.stats_plan)
+            end
+            local result = next(payload) and self:exchange(payload, shared.legacy) or {}
+            result.stats_scan = scan
+            return result
+        end, function(result)
+            self:handleSync(job, payload, highlights, result)
+        end, finish)
+    end
+    if options.closing then
+        UIManager:scheduleIn(0.1, function() submit(start) end)
+    else
+        submit(start)
+    end
+end
+
+function TangThu:manualSync(options)
+    if not self:signedIn() then
+        info("Hãy đăng nhập Tàng Thư trước (menu Tàng Thư).")
+        return true
+    end
+    local document, session = self.ui.document, shared.session
+    options.interactive = true
+    NetworkMgr:runWhenConnected(function()
+        if self.ui and self.ui.document == document and shared.session == session then self:sync(options) end
+    end)
+    return true
+end
+
+function TangThu:push(interactive)
+    if interactive then return self:onTangThuPush() end
+    self:sync{ push = true }
+end
+
+function TangThu:pull(interactive)
+    if interactive then return self:onTangThuPull() end
+    self:sync{ pull = true }
+end
+
 function TangThu:syncAll()
-    if not NetworkMgr:isOnline() then return end
-    if self:active() then
-        self:push(false)
-        self:pull(false)
+    if self.ui.document then
+        if self:autoPull() and self:connected() then self:sync{ pull = true } end
+    elseif self:active() and self:connected() then
+        self:sync{ push = true, stats = true }
     end
-    self:syncHighlights(true)
-    self:syncStats(true)
 end
 
--- Sends what changed on this device; never fetches anything.
-function TangThu:pushChanges()
-    if self:active() then self:push(false) end
-    if self:highlightsOn() and NetworkMgr:isOnline() then self:syncHighlights(false) end
-end
-
--- ---- events ----------------------------------------------------------------------
+-- ---- KOReader events --------------------------------------------------------------
 
 function TangThu:onReaderReady()
     self:takeOverKOSync()
     self:rememberBook()
-    self.last_page_turn = 0
+    self.document_digest = self:digest()
+    self.document_session = {}
+    local last_turn = self.ui.doc_settings and self.ui.doc_settings:readSetting("tangthu_last_page_turn")
+    self.last_page_turn = tonumber(last_turn) or 0
     self.last_pushed = self:position()
-    if not self:signedIn() and not self.settings.opds_checked and NetworkMgr:isOnline() then
-        -- First run: sign in with the Tàng Thư OPDS catalog when there is one.
+    self.before_jump = nil
+    if self:autoPull() then UIManager:scheduleIn(1, self.open_task) end
+    if not self:signedIn() and not self.settings.opds_checked and self:connected() then
         self.settings.opds_checked = true
         self:save()
-        UIManager:scheduleIn(2, function()
-            if self:signInFromOPDS(true) then
-                Notification:notify(T("Tàng Thư: đồng bộ vị trí đọc đã bật (%1).", self.settings.username))
+        self:signInFromOPDS(true, function(signed)
+            if signed and not self.closed then
+                toast(T("Tàng Thư: đã đăng nhập (%1).", self.settings.username))
                 self:syncAll()
             end
         end)
-        return
     end
-    UIManager:scheduleIn(1, self.open_task)
 end
 
 function TangThu:onPageUpdate(page)
-    if page == nil or not self:active() then return end
+    if page == nil or not self.document_session then return end
+    self.page_revision = self.page_revision + 1
     self.last_page_turn = os.time()
-    UIManager:unschedule(self.push_task)
-    UIManager:scheduleIn(PUSH_IDLE_DELAY, self.push_task)
+    if self.ui.doc_settings then self.ui.doc_settings:saveSetting("tangthu_last_page_turn", self.last_page_turn) end
 end
 
-function TangThu:cancelTasks()
-    UIManager:unschedule(self.push_task)
-    UIManager:unschedule(self.open_task)
+function TangThu:onPosUpdate(pos)
+    self:onPageUpdate(pos)
 end
 
 function TangThu:onCloseDocument()
-    self:cancelTasks()
-    self:pushChanges()
+    UIManager:unschedule(self.open_task)
     self:rememberBook()
-    self:announceAchievements()
-    -- What was just read goes to the website (only when Wi-Fi is on).
-    self:syncStats(false)
+    if self:active() then
+        self:sync{ push = true, stats = true, closing = true }
+    end
+    self.document_session = nil
+    self.document_digest = nil
+    UIManager:scheduleIn(1, function()
+        if not self.ui.document then self:announceAchievements() end
+    end)
 end
 
 function TangThu:onSuspend()
-    self:cancelTasks()
-    self:pushChanges()
+    self.suspended = true
+    UIManager:unschedule(self.open_task)
 end
 
 function TangThu:onResume()
-    UIManager:scheduleIn(3, self.open_task)
+    self.suspended = false
+    if self:autoPull() or (not self.ui.document and self:active()) then
+        UIManager:unschedule(self.open_task)
+        UIManager:scheduleIn(2, self.open_task)
+    end
 end
 
 function TangThu:onNetworkConnected()
-    if not self:signedIn() then return end
-    UIManager:unschedule(self.open_task)
-    UIManager:scheduleIn(1, self.open_task)
+    if self:autoPull() or (not self.ui.document and self:active()) then
+        UIManager:unschedule(self.open_task)
+        UIManager:scheduleIn(1, self.open_task)
+    end
 end
 
 function TangThu:onCloseWidget()
-    self:cancelTasks()
+    self.closed = true
+    UIManager:unschedule(self.open_task)
 end
 
 function TangThu:onDispatcherRegisterActions()
@@ -725,22 +969,15 @@ function TangThu:onDispatcherRegisterActions()
 end
 
 function TangThu:onTangThuSync()
-    self:push(false)
-    self:pull(true)
-    NetworkMgr:runWhenOnline(function() self:syncHighlights(true, true) end)
-    return true
+    return self:manualSync{ push = true, pull = true, stats = true }
 end
 
 function TangThu:onTangThuPush()
-    self:push(true)
-    NetworkMgr:runWhenOnline(function() self:syncHighlights(false, true) end)
-    return true
+    return self:manualSync{ push = true, force_push = true }
 end
 
 function TangThu:onTangThuPull()
-    self:pull(true)
-    NetworkMgr:runWhenOnline(function() self:syncHighlights(true, true) end)
-    return true
+    return self:manualSync{ pull = true }
 end
 
 -- ---- menu ------------------------------------------------------------------------
@@ -776,16 +1013,17 @@ function TangThu:menu()
             text = "Dùng tài khoản từ danh mục OPDS",
             keep_menu_open = true,
             callback = function(touchmenu)
-                NetworkMgr:runWhenOnline(function()
-                    self:signInFromOPDS(false)
-                    touchmenu:updateItems()
+                NetworkMgr:runWhenConnected(function()
+                    self:signInFromOPDS(false, function()
+                        if not self.closed then touchmenu:updateItems() end
+                    end)
                 end)
             end,
             separator = true,
         },
         {
             text = "Đồng bộ ngay",
-            enabled_func = reading,
+            enabled_func = signed,
             callback = function() self:onTangThuSync() end,
         },
         {
@@ -813,10 +1051,20 @@ function TangThu:menu()
             separator = true,
         },
         {
-            text = "Tự động đồng bộ",
-            checked_func = function() return self.settings.auto_sync end,
+            text = "Tự lấy về khi mở sách, bật máy hoặc có Wi-Fi",
+            help_text = "Tắt (mặc định): chỉ đồng bộ khi bạn chọn \"Đồng bộ ngay\". Khi bật, plugin lấy dữ liệu ở chế độ nền sau khi có Wi-Fi.",
+            checked_func = function() return self.settings.auto_pull == true end,
             callback = function()
-                self.settings.auto_sync = not self.settings.auto_sync
+                self.settings.auto_pull = not self.settings.auto_pull or nil
+                self:save()
+            end,
+        },
+        {
+            text = "Tự gửi khi đóng sách",
+            help_text = "Tắt (mặc định): chỉ gửi khi bạn chọn \"Đồng bộ ngay\". Khi bật, vị trí và highlight được gửi ở chế độ nền khi đóng sách.",
+            checked_func = function() return self.settings.auto_push == true end,
+            callback = function()
+                self.settings.auto_push = not self.settings.auto_push or nil
                 self:save()
             end,
         },

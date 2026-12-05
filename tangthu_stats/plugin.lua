@@ -12,8 +12,6 @@ core still does everything else (message, lock gesture, closing, delays).
 
 local DataStorage = require("datastorage")
 local Device = require("device")
-local NetworkMgr = require("ui/network/manager")
-local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 
@@ -21,7 +19,6 @@ local Data = require("tangthu_stats/data")
 local Source = require("tangthu_stats/source")
 
 local SLEEP_TYPE = "tangthu"
-local STATS_TIMEOUTS = { 5, 30 }
 -- Other devices' rows are fetched at most this often (they change slowly).
 local FETCH_EVERY = 3600
 -- A full upload (rows deleted on this device disappear on the website too).
@@ -122,16 +119,18 @@ function P:rememberBook()
 end
 
 -- Everything the views need. quick = no full rescan (sleep screen).
-function P:statsContext(quick)
-    self:flushReadingSession()
+function P:statsContext(quick, cached)
+    if not cached then self:flushReadingSession() end
     local c = Source.cache()
-    if not (quick and c.meta.scanned) then
-        Source.refresh()
-    else
-        local full_at = c.meta.full_at
-        c.meta.full_at = os.time() -- skip the weekly rescan now
-        Source.refresh()
-        c.meta.full_at = full_at
+    if not cached then
+        if quick and c.meta.scanned then
+            local full_at = c.meta.full_at
+            c.meta.full_at = os.time() -- skip the weekly rescan now
+            Source.refresh()
+            c.meta.full_at = full_at
+        else
+            Source.refresh()
+        end
     end
     local book = self:liveBook()
     if not book and self.settings.last_book then
@@ -159,7 +158,7 @@ function P:statsContext(quick)
         local fresh = self:statsContext()
         for k, v in pairs(fresh) do ctx[k] = v end
         window:refresh()
-        Notification:notify("Đã tải lại số liệu thống kê.")
+        self:toast("Đã tải lại số liệu thống kê.")
     end
     ctx.on_achievements_seen = function(unlocked)
         for _, it in ipairs(unlocked) do self.settings.seen_achievements[it.def.id] = true end
@@ -185,11 +184,21 @@ function P:showStats(tab)
         return
     end
     if tab == "achievements" then
+        if self:autoPull() or self:active() then self:syncStats(true) end
         views().showAchievements(ctx)
         return
     end
     if tab == "book" and not ctx.book then tab = "overview" end
-    UIManager:show(views().StatsWindow:new{ ctx = ctx, tab = tab or "overview" })
+    local window = views().StatsWindow:new{ ctx = ctx, tab = tab or "overview" }
+    UIManager:show(window)
+    if self:autoPull() or self:active() then
+        self:sync{ stats = true, stats_updated = function()
+            if UIManager:isWidgetShown(window) then
+                window.ctx = self:statsContext(false, true)
+                window:refresh()
+            end
+        end }
+    end
 end
 
 function P:goalDialog(window)
@@ -212,7 +221,7 @@ function P:goalDialog(window)
             elseif window and window.refresh then
                 window.refresh()
             end
-            if self:statsSyncOn() and NetworkMgr:isOnline() then self:syncStats(false) end
+            if not self:hasDocument() and self:active() then self:syncStats(false) end
         end,
     })
 end
@@ -234,7 +243,7 @@ function P:announceAchievements()
     self.settings.known_achievements = now_known
     self:save()
     if #fresh > 0 then
-        Notification:notify("Thành tích mới: " .. table.concat(fresh, ", "))
+        self:toast("Thành tích mới: " .. table.concat(fresh, ", "))
     end
 end
 
@@ -284,25 +293,36 @@ function M.cleanAliases(a)
     return out
 end
 
---[[
-Sends this device's rows changed since the last upload (everything every 30
-days) and the reading goal; with fetch, also fetches the other devices' rows
-(at most once an hour unless forced). Never turns Wi-Fi on.
-]]
 function P:syncStats(fetch, interactive)
-    if not self:statsSyncOn() then
-        if interactive then info("Hãy đăng nhập Tàng Thư trước.") end
-        return
+    if interactive then
+        if not self:statsSyncOn() then
+            info("Hãy đăng nhập Tàng Thư và bật đồng bộ thống kê.")
+            return
+        end
+        return self:manualSync{ stats = true, fetch_stats = fetch }
     end
-    if not interactive and not NetworkMgr:isOnline() then return end
-    if Source.hasDb() then
-        self:flushReadingSession()
-        Source.refresh()
-    end
+    self:sync{ stats = true, fetch_stats = fetch }
+end
+
+-- Automatic statistics work is attempted at most hourly. Explicit sync may
+-- run at any time. Record the attempt before forking to cover slow failures.
+function P:planStats(interactive, fetch)
+    if not self:statsSyncOn() then return end
+    local c, now = Source.cache(), os.time()
+    if not interactive and now - (c.meta.attempted or c.remote.fetched_at or 0) < FETCH_EVERY then return end
+    c.meta.attempted = now
+    Source.save()
+    return { now = now, fetch = fetch, goal = self.settings.goal, goal_dirty = self.settings.goal_dirty,
+        revision = Source.revision }
+end
+
+-- Only the worker reads SQLite and builds the potentially large upload.
+function P:prepareStats(plan)
+    local has_db = Source.hasDb()
+    local refreshed = has_db and Source.refresh(false, true)
     local c = Source.cache()
-    local now = os.time()
     local meta = c.meta
-    local full = not meta.uploaded_full or now - meta.uploaded_full > FULL_UPLOAD_EVERY
+    local full = not meta.uploaded_full or plan.now - meta.uploaded_full > FULL_UPLOAD_EVERY
     local rows
     if full then
         rows = Source.localRows()
@@ -310,55 +330,59 @@ function P:syncStats(fetch, interactive)
         local since = meta.uploaded or 0
         rows = Source.localRows(Data.localDate(since - 86400), since - 2 * 86400)
     end
-    local goal = self.settings.goal
-    -- A full upload with no rows still clears what this device sent before
-    -- (statistics deleted in KOReader), but only when the database exists.
-    local send = #rows.days > 0 or #rows.books > 0 or self.settings.goal_dirty or (full and Source.hasDb())
-    local ok_sent = true
-    if send then
-        local body = { device_id = self.device_id, device = self:deviceName(), full = full and Source.hasDb() or false,
+    local body
+    if #rows.days > 0 or #rows.books > 0 or plan.goal_dirty or (full and refreshed) then
+        body = { device_id = self.device_id, device = self:deviceName(), full = full and refreshed or false,
             books = rows.books, days = rows.days }
-        if goal and goal.updated then body.goal = { books = goal.books, updated = goal.updated } end
-        local code, resp = self:request("PUT", "/tangthu/stats", body, nil, nil, nil, STATS_TIMEOUTS)
-        if code == 404 and resp.code == nil then
-            self.stats_unsupported = true
-            if interactive then info("Máy chủ Tàng Thư này chưa hỗ trợ đồng bộ thống kê.") end
-            return
-        end
-        if code ~= 200 then
-            ok_sent = false
-            if interactive then info(code and (resp.message or ("Tàng Thư trả lỗi " .. code .. ".")) or resp) end
-        else
-            meta.uploaded = meta.scanned or now
-            if full then meta.uploaded_full = now end
-            self.settings.goal_dirty = nil
-            c.remote.aliases = c.remote.aliases or {}
-            for k, v in pairs(M.cleanAliases(resp.aliases)) do c.remote.aliases[k] = v end
-            self:adoptGoal(resp.goal)
-            Source.save()
-            self:save()
-        end
+        if plan.goal and plan.goal.updated then body.goal = plan.goal end
     end
-    if fetch and ok_sent and (interactive or now - (c.remote.fetched_at or 0) > FETCH_EVERY) then
-        local code, resp = self:request("GET", "/tangthu/stats?device_id=" .. self.device_id, nil, nil, nil, nil,
-            STATS_TIMEOUTS)
-        if code == 200 and type(resp.days) == "table" then
-            c.remote = cleanRemote(resp, now)
-            self:adoptGoal(resp.goal)
-            Source.save()
-            self:save()
-        elseif interactive then
-            info(code and (resp.message or ("Tàng Thư trả lỗi " .. code .. ".")) or resp)
-            return
-        end
+    local scan = { uploaded = meta.scanned or plan.now, full = full and refreshed or false }
+    if refreshed then
+        scan.local_days, scan.local_books, scan.scanned, scan.full_at = c.days, c.books, meta.scanned, meta.full_at
     end
-    if interactive then Notification:notify("Đã đồng bộ thống kê đọc với Tàng Thư.") end
+    return body, plan.fetch and self.device_id or nil, scan
+end
+
+function P:applyStatsResult(plan, result)
+    local c = Source.cache()
+    local changed = false
+    local scan = result.stats_scan
+    if scan and scan.local_days and Source.revision == plan.revision then
+        c.days, c.books = scan.local_days, scan.local_books
+        c.meta.scanned, c.meta.full_at = scan.scanned, scan.full_at
+        changed = true
+    end
+    local resp = result.stats
+    if resp and resp.error and result.legacy and resp.error.status == 404 and not resp.error.code then
+        self.stats_unsupported = true
+    elseif scan and resp and not resp.error then
+        c.meta.uploaded = scan.uploaded
+        if scan.full then c.meta.uploaded_full = plan.now end
+        if self.settings.goal == plan.goal then self.settings.goal_dirty = nil end
+        c.remote.aliases = c.remote.aliases or {}
+        for k, v in pairs(M.cleanAliases(resp.aliases)) do c.remote.aliases[k] = v end
+        self:adoptGoal(resp.goal)
+        changed = true
+    end
+    local remote = result.stats_remote
+    if remote and not remote.error and type(remote.days) == "table" then
+        c.remote = cleanRemote(remote, plan.now)
+        self:adoptGoal(remote.goal)
+        changed = true
+    elseif remote and remote.error and result.legacy and remote.error.status == 404 and not remote.error.code then
+        self.stats_unsupported = true
+    end
+    if changed then
+        Source.save()
+        self:save()
+        return true
+    end
 end
 
 function P:adoptGoal(g)
     if type(g) ~= "table" or type(g.books) ~= "number" then return end
     local mine = self.settings.goal
-    if self.settings.goal_dirty and mine and (mine.updated or 0) > (tonumber(g.updated) or 0) then return end
+    if self.settings.goal_dirty and mine and (mine.updated or 0) >= (tonumber(g.updated) or 0) then return end
     if not mine or (tonumber(g.updated) or 0) >= (mine.updated or 0) then
         self.settings.goal = { books = tonumber(g.books), updated = tonumber(g.updated) or 0 }
     end
@@ -493,9 +517,7 @@ function P:statsMenu()
         {
             text = "Đồng bộ thống kê ngay",
             enabled_func = function() return self:signedIn() end,
-            callback = function()
-                NetworkMgr:runWhenOnline(function() self:syncStats(true, true) end)
-            end,
+            callback = function() self:syncStats(true, true) end,
         },
         {
             text = "Đọc lại toàn bộ số liệu",
@@ -504,7 +526,7 @@ function P:statsMenu()
                 if Source.refresh(true) then
                     Source.cache().meta.uploaded_full = nil -- next upload sends everything
                     Source.save()
-                    Notification:notify("Đã đọc lại số liệu thống kê.")
+                    self:toast("Đã đọc lại số liệu thống kê.")
                 else
                     self:statsAvailable(true)
                 end

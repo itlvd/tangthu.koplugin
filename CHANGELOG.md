@@ -2,6 +2,12 @@
 
 Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
 
+## v1.2.1
+
+- Đồng bộ chạy nền, có thông báo nhỏ giữa màn hình. Mặc định đồng bộ bằng tay.
+- Có thể bật tự lấy khi mở sách hoặc khi thức máy đã có Wi-Fi, và tự gửi khi đóng sách. Nếu đã lật trang trong lúc lấy vị trí mới, plugin hỏi trước khi nhảy.
+- Gộp vị trí đọc, highlight, ghi chú và thống kê vào một yêu cầu qua địa chỉ Tàng Thư đang dùng.
+
 ## v1.2.0
 
 Thống kê đọc ngay trên máy đọc và trên web Tàng Thư (menu Công cụ › Tàng Thư › Thống kê đọc):

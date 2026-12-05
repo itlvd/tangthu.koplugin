@@ -15,7 +15,7 @@ local LuaSettings = require("luasettings")
 local Data = require("tangthu_stats/data")
 local logger = require("logger")
 
-local M = {}
+local M = { revision = 0 }
 
 M.FULL_RESCAN = 7 * 86400
 
@@ -50,6 +50,7 @@ end
 
 function M.save()
     if not cache_obj then return end
+    M.revision = M.revision + 1
     cache_obj:saveSetting("days", cache.days)
     cache_obj:saveSetting("books", cache.books)
     cache_obj:saveSetting("meta", cache.meta)
@@ -63,7 +64,7 @@ function M.reset(keep_local)
     if not keep_local then
         c.days, c.books, c.meta = {}, {}, {}
     else
-        c.meta.uploaded, c.meta.uploaded_full = nil, nil
+        c.meta.uploaded, c.meta.uploaded_full, c.meta.attempted = nil, nil, nil
     end
     c.remote = {}
     M.save()
@@ -115,7 +116,7 @@ local DAY = "date(p.start_time, 'unixepoch', 'localtime')"
 
 -- Reads the statistics database into the cache: everything (full) or the
 -- days since the last scan. Returns true when the database was read.
-function M.refresh(force_full)
+function M.refresh(force_full, memory_only)
     local c = M.cache()
     local conn = openDb()
     if not conn then return false end
@@ -184,7 +185,7 @@ function M.refresh(force_full)
         logger.warn("Tàng Thư: statistics database not read", err)
         return false
     end
-    M.save()
+    if not memory_only then M.save() end
     return true
 end
 

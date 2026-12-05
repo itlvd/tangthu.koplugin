@@ -3,8 +3,8 @@
 Đồng bộ vị trí đọc giữa [KOReader](https://koreader.rocks), trang web Tàng Thư và các máy đọc khác.
 
 - Không cần cài đặt gì thêm nếu KOReader đã có danh mục OPDS Tàng Thư: plugin tự dùng tài khoản đó.
-- Tự đồng bộ khi mở/đóng sách, khi ngừng lật trang, khi máy ngủ/thức và khi có Wi-Fi trở lại. Lúc mất mạng thì vị trí được xếp hàng đợi gửi sau.
-- Mỗi lần nhảy trang đều báo vị trí lấy từ đâu (chương, web hay máy nào) và có thể quay lại chỗ cũ.
+- Mặc định đồng bộ bằng tay (menu Tàng Thư › Đồng bộ ngay hoặc gán cử chỉ). Việc gọi mạng chạy nền và có thông báo nhỏ giữa màn hình. Có thể bật riêng tự lấy về khi mở sách hoặc khi thức máy đã có kết nối, và tự gửi khi đóng sách. Lật trang và ngủ máy không gọi mạng. Vị trí được giữ lại nếu mất kết nối.
+- Mỗi lần nhảy trang đều báo vị trí lấy từ đâu (chương, web hay máy nào) và có thể quay lại chỗ cũ. Nếu bạn đã lật trang trong lúc chờ kết quả, plugin hỏi trước khi nhảy.
 - Đồng bộ highlight và ghi chú hai chiều với trang web (KOReader 2024.04 trở lên, sách tải từ Tàng Thư).
 - **Thống kê đọc** ngay trên máy đọc và trên web, kể cả làm **màn hình ngủ** (xem bên dưới).
 - Khi đã đăng nhập, plugin tạm tắt "Progress sync" có sẵn (chỉ trong bộ nhớ) nếu nó trỏ cùng máy chủ Tàng Thư. Gỡ plugin thì Progress sync hoạt động lại như cũ.
@@ -71,6 +71,6 @@ Thông điệp màn hình ngủ và cử chỉ mở khoá của KOReader vẫn h
 
 ### Đồng bộ thống kê
 
-Thống kê của máy này được gửi lên Tàng Thư khi đóng sách và khi mở sách, đánh thức máy hoặc có Wi-Fi trở lại — chỉ khi Wi-Fi đang bật, plugin không tự bật Wi-Fi. Có thể tắt ở **Đồng bộ thống kê với web Tàng Thư**, hoặc gửi ngay bằng **Đồng bộ thống kê ngay**.
+Khi bật tự động đồng bộ, thống kê chạy nền tối đa mỗi giờ lúc về thư viện sau khi đóng sách hoặc khi mở màn hình thống kê. Chọn **Đồng bộ thống kê ngay** để gửi và lấy dữ liệu bất kỳ lúc nào. Plugin dùng địa chỉ trang Tàng Thư đã cấu hình và gộp các dữ liệu cần đồng bộ vào một request nếu máy chủ hỗ trợ.
 
 Các thao tác *Thống kê đọc*, *Thống kê sách đang đọc* và *Thành tích đọc* cũng gán được vào cử chỉ.
