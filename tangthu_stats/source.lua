@@ -116,12 +116,12 @@ local DAY = "date(p.start_time, 'unixepoch', 'localtime')"
 
 -- Reads the statistics database into the cache: everything (full) or the
 -- days since the last scan. Returns true when the database was read.
-function M.refresh(force_full, memory_only)
+function M.refresh(force_full, memory_only, quick)
     local c = M.cache()
     local conn = openDb()
     if not conn then return false end
     local now = os.time()
-    local full = force_full or not c.meta.scanned or now - (c.meta.full_at or 0) > M.FULL_RESCAN
+    local full = force_full or not c.meta.scanned or (not quick and now - (c.meta.full_at or 0) > M.FULL_RESCAN)
     local since = full and 0 or dayBefore(c.meta.scanned)
     local ok, err = pcall(function()
         local days = query(conn, string.format([[

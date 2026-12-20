@@ -103,6 +103,7 @@ stub("ltn12", {
 local cjson = require("cjson")
 stub("json", { encode = cjson.encode, decode = cjson.decode })
 stub("socket.http", { request = function(req)
+    assert(req.redirect == false, "do not redirect authenticated requests")
     local body = req.source and req.source() or nil
     local r = { method = req.method, url = req.url, headers = req.headers, body = body and cjson.decode(body) }
     table.insert(requests, r)
@@ -313,6 +314,35 @@ check(requests[1] and requests[1].method == "PUT" and requests[1].body.progress 
     "library flushes saved position")
 check(next(p.queue) == nil, "queue empty")
 
+-- Closing schedules work, but the device can suspend before it runs.
+reset()
+p:onReaderReady()
+ui.rolling.xp = "/body/DocFragment[8]/body/p[1]/text().0"
+p:onCloseDocument()
+library:onSuspend()
+drainScheduled()
+check(#requests == 0 and next(p.queue), "suspend defers scheduled close upload")
+library:onResume()
+drainScheduled()
+check(#requests > 0 and not next(p.queue), "resume flushes saved position")
+
+reset()
+p:onReaderReady()
+local saves, save = 0, p.save
+p.save = function() saves = saves + 1 end
+p:rememberBook()
+p.save = save
+check(saves == 0, "unchanged book skips settings write")
+ui.rolling.xp = "/body/DocFragment[9]/body/p[1]/text().0"
+p:onSuspend()
+p:onCloseDocument()
+drainScheduled()
+check(#requests == 0 and next(p.queue), "closing while asleep still queues progress")
+p:onResume()
+library:onNetworkConnected()
+drainScheduled()
+check(not next(p.queue), "queued progress delivered after wake")
+
 -- 9b. Waking offline waits for the next connected event.
 reset()
 p:onReaderReady()
@@ -357,6 +387,8 @@ check(requests[#requests] and requests[#requests].method == "PUT", "built-in 'pu
 p:signOut()
 p.settings.opds_checked = nil
 stored["/settings/opds.lua"] = { servers = {
+    { title = "Other", url = "https://other.example/opds", username = "other", password = "test" },
+    { title = "Tàng Thư", url = "http://plain.example/opds", username = "other", password = "test" },
     { title = "Gutenberg", url = "https://m.gutenberg.org/ebooks.opds/" },
     { title = "Tàng Thư", url = "https://sach.example/opds", username = "ban-doc", password = "ab3def7hjk" },
 } }
@@ -365,6 +397,7 @@ local p3 = newReader(nil)
 check(not p3:signedIn(), "fresh install starts signed out")
 p3:onReaderReady()
 drainScheduled()
+check(requests[1] and requests[1].url == "https://sach.example/kosync/users/auth", "skip unrelated and plaintext catalogs")
 check(p3:signedIn() and p3.settings.username == "ban-doc", "signed in from the OPDS catalog")
 
 -- 12. Signing out stops syncing.
