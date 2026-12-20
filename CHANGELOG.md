@@ -2,6 +2,12 @@
 
 Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
 
+## v1.2.4
+
+- Keep pending reading positions when closing a book during suspend. Defer new uploads until the device wakes.
+- Use cached statistics on the sleep screen and skip settings writes when book details stay the same. Open statistics to refresh totals.
+- Only import credentials from HTTPS OPDS catalogs at read.io.vn or custom catalogs named Tàng Thư or Tang Thu. Authenticated requests no longer follow redirects. Use the final site URL for manual sign-in.
+
 ## v1.2.3
 
 - Translated the entire plugin UI into English: menus, dialogs, sync status notifications, quick sync gestures, reading statistics/insights tabs, sleep screen card, and all 45 achievements.
