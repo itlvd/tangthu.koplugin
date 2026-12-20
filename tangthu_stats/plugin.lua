@@ -109,12 +109,17 @@ end
 function P:rememberBook()
     local b = self:liveBook()
     if not b then return end
-    self.settings.last_book = { key = b.key, title = b.title, authors = b.authors, file = b.file,
+    local previous = self.settings.last_book or {}
+    local current = { key = b.key, title = b.title, authors = b.authors, file = b.file,
         pages = b.live.pages, progress = b.live.progress }
     -- KOReader's book status "Finished" counts as finished.
     local summary = self.ui.doc_settings and self.ui.doc_settings:readSetting("summary")
     local done = type(summary) == "table" and summary.status == "complete"
     Source.markFinished(b.key, done and os.time() or nil)
+    if previous.key == current.key and previous.title == current.title and previous.authors == current.authors
+            and previous.file == current.file and previous.pages == current.pages
+            and previous.progress == current.progress then return end
+    self.settings.last_book = current
     self:save()
 end
 
@@ -123,14 +128,7 @@ function P:statsContext(quick, cached)
     if not cached then self:flushReadingSession() end
     local c = Source.cache()
     if not cached then
-        if quick and c.meta.scanned then
-            local full_at = c.meta.full_at
-            c.meta.full_at = os.time() -- skip the weekly rescan now
-            Source.refresh()
-            c.meta.full_at = full_at
-        else
-            Source.refresh()
-        end
+        Source.refresh(false, false, quick)
     end
     local book = self:liveBook()
     if not book and self.settings.last_book then
@@ -417,7 +415,7 @@ end
 
 -- The widget drawn as the sleep screen (called by the Screensaver hook).
 function P:statsSleepWidget()
-    local ctx = self:statsContext(true)
+    local ctx = self:statsContext(true, true)
     local bg = self.settings.sleep_background
     local cover = bg == "cover" and self:coverImage(ctx.book) or nil
     return views().sleepWidget(ctx, self.settings.sleep_content or "overview", cover and "cover" or "white", cover)

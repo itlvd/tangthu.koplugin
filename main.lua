@@ -346,6 +346,7 @@ function TangThu:rawRequest(method, path, body, site, username, userkey, timeout
     timeouts = timeouts or TIMEOUTS
     socketutil:set_timeout(timeouts[1], timeouts[2])
     local code, resp_headers, status = socket.skip(1, http.request{
+        redirect = false,
         url = site .. "/kosync" .. path,
         method = method,
         headers = headers,
@@ -411,6 +412,7 @@ function TangThu:signIn(site, username, password, quiet, done)
     end
     local userkey = keyOf(password)
     submit(function(finished)
+        if shared.sleeping then finished(); done(false); return end
         local session = shared.session
         self:background(function()
             local code, body = self:rawRequest("GET", "/users/auth", nil, site, username, userkey)
@@ -453,7 +455,9 @@ function TangThu:signInFromOPDS(quiet, done)
         for n = i + 1, #servers do
             i = n
             local server = servers[n]
-            if server.url and server.url:match("/opds") and server.username and server.password then
+            local host = type(server.url) == "string" and server.url:match("^https://([%w%.%-:]+)/opds/*$")
+            local named = server.title == "Tàng Thư" or server.title == "Tang Thu"
+            if host and (host:lower() == "read.io.vn" or named) and server.username and server.password then
                 self:signIn(server.url, server.username, server.password, true, function(signed)
                     if signed then
                         if not quiet then
@@ -870,7 +874,7 @@ function TangThu:handleSync(job, payload, highlights, result)
 end
 
 function TangThu:sync(options)
-    if not self:signedIn() or self.suspended or self.closed then return end
+    if not self:signedIn() or self.closed or (self.suspended and not options.closing) then return end
     local document = self.ui.document
     if document and not self.document_digest then self.document_digest = self:digest() end
     local digest = document and self.document_digest
@@ -888,6 +892,7 @@ function TangThu:sync(options)
             self:save()
         end
     end
+    if shared.sleeping or self.suspended then return end
     local closed_annotations
     if options.closing then
         -- KOReader releases the document as soon as this event returns.
@@ -911,7 +916,7 @@ function TangThu:sync(options)
             finished()
         end
         local current = self:isCurrent(job)
-        if job.session ~= shared.session or (not current and not options.closing)
+        if shared.sleeping or self.suspended or job.session ~= shared.session or (not current and not options.closing)
                 or (not options.interactive and not self:connected()) then
             finish()
             return
@@ -1037,16 +1042,18 @@ function TangThu:onCloseDocument()
     self.document_session = nil
     self.document_digest = nil
     UIManager:scheduleIn(1, function()
-        if not self.ui.document then self:announceAchievements() end
+        if not shared.sleeping and not self.ui.document then self:announceAchievements() end
     end)
 end
 
 function TangThu:onSuspend()
+    shared.sleeping = true
     self.suspended = true
     UIManager:unschedule(self.open_task)
 end
 
 function TangThu:onResume()
+    shared.sleeping = false
     self.suspended = false
     if self:autoPull() or (not self.ui.document and self:active()) then
         UIManager:unschedule(self.open_task)

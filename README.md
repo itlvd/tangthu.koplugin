@@ -2,7 +2,7 @@
 
 Syncs reading position, highlights, notes, and reading statistics between [KOReader](https://koreader.rocks), the Tàng Thư web reader, and your other devices.
 
-- **Zero setup** if KOReader already has the Tàng Thư OPDS catalog: the plugin signs in automatically using that account.
+- **Zero setup** if KOReader already has the HTTPS Tàng Thư OPDS catalog: the plugin signs in automatically using that account.
 - **Manual sync by default**: **Sync Tàng Thư** and the **Tàng Thư** menu are pinned at the top of the Tools tab (one tap to sync immediately), or assign a quick sync gesture (double tap / hold a corner) under **Settings › Taps and gestures › Tàng Thư sync gesture** or **Tàng Thư › Quick sync gesture**. Network requests run in the background with a brief non-modal message in the center of the screen. You can separately enable auto-fetch on book open / wake / Wi-Fi reconnect and auto-upload on book close. Page turns and suspend never make network requests. Offline positions are queued until reconnected.
 - Every jump reports where the position came from (chapter, web, or device) and can be undone. If you turned pages while waiting for a sync result, the plugin asks before jumping.
 - Two-way sync for highlights and notes with the website (KOReader 2024.04 or newer, reflowable books downloaded from Tàng Thư).
@@ -36,7 +36,7 @@ App Store will notify you whenever a new version is released.
 
 ## Usage
 
-If KOReader already has a Tàng Thư OPDS catalog (with username and password), the plugin signs in automatically the first time you open a book.
+If KOReader has saved credentials for `https://read.io.vn/opds` or a custom HTTPS catalog ending in `/opds` named exactly `Tàng Thư` or `Tang Thu`, the plugin signs in automatically the first time you open a book.
 
 Otherwise, tap **Tools › Sync Tàng Thư** (or go to **Tools › Tàng Thư › Sign in to Tàng Thư…**) and enter your site URL, username, and OPDS password (found in Account Settings on the web).
 
@@ -74,3 +74,5 @@ KOReader's sleep screen message and unlock gestures keep working normally. If yo
 When auto-sync is enabled, statistics sync in the background at most once per hour when returning to the file manager after closing a book or when opening the statistics window. Tap **Sync statistics now** to upload and fetch at any time. The plugin uses your configured Tàng Thư site URL and batches all sync payloads into a single request when supported by the server.
 
 The actions *Tàng Thư: reading statistics*, *Tàng Thư: current book statistics*, and *Tàng Thư: reading achievements* can also be assigned to gestures.
+
+The sleep screen uses cached statistics to avoid scanning the database while the device sleeps. Open the statistics window to refresh totals. Use the final site URL for sign-in because authenticated requests do not follow redirects.
