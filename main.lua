@@ -951,6 +951,7 @@ function TangThu:sync(options)
             local scan
             if job.stats_plan then
                 payload.stats, payload.stats_fetch, scan = self:prepareStats(job.stats_plan)
+                payload.stats_token = job.stats_plan.token
             end
             local result = next(payload) and self:exchange(payload, shared.legacy) or {}
             result.stats_scan = scan

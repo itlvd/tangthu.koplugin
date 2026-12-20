@@ -235,7 +235,7 @@ p.settings.goal_dirty = true
 ui.annotation = { annotations = {} }
 ui.rolling.xp = "/body/DocFragment[3]/body/p[1]/text().0"
 responses["PUT /tangthu/sync"] = { 200, { api = 4, progress = { { timestamp = 1 } },
-    pull = {}, annotations = { annotations = {} }, stats = { ok = true }, stats_remote = { days = {} } } }
+    pull = {}, annotations = { annotations = {} }, stats = { ok = true }, stats_remote = { token = "snapshot", days = { { date = "2025-01-01", book = "a", seconds = 42 } } } } }
 p:onTangThuSync()
 check(#requests == 0, "manual sync returns before the network request")
 local busy_seen = false
@@ -249,6 +249,13 @@ check(#requests == 1 and batch.url == "https://sach.example/kosync/tangthu/sync"
 check(batch.body.progress[1].progress == ui.rolling.xp and batch.body.pull
     and batch.body.annotations and batch.body.stats and batch.body.stats_fetch == "DEVICE-A", "batch includes progress and statistics")
 check(not next(p.queue), "acknowledged positions removed from queue")
+check(batch.body.stats_token == "", "opt in to conditional download")
+reset()
+responses["PUT /tangthu/sync"] = { 200, { api = 4, stats_remote = { unchanged = true, token = "snapshot" } } }
+p:sync{ stats = true, interactive = true }
+drainScheduled()
+check(requests[1].body.stats_token == "snapshot", "send cached token")
+check(require("tangthu_stats/source").cache().remote.days[1].seconds == 42, "retain unchanged snapshot")
 ui.annotation = nil
 ui.rolling.xp = "/body/DocFragment[2]/body/p[3]/text().0"
 responses["PUT /tangthu/sync"] = nil -- Remaining scenarios also exercise a legacy server.
@@ -567,6 +574,21 @@ sp:syncStats(false, true)
 drainScheduled()
 check(#requests == 1 and #requests[1].body.days == 1 and requests[1].body.days[1].seconds == 600, "only recent rows re-sent")
 
+-- Incremental worker replies must not duplicate older history or overwrite a newer UI edit.
+do
+    local plan = sp:planStats(true, true)
+    Source.refresh = function() return true, { days = { recent = { seconds = 75 } }, books = {} } end
+    local _, _, scan = sp:prepareStats(plan)
+    check(scan.delta and not scan.local_days and not scan.local_books, "worker returns only incremental rows")
+    sp:applyStatsResult(plan, { stats_scan = scan })
+    check(cache.days.recent.seconds == 75 and cache.days["2020-01-01|aaaa"].seconds == 60, "delta retains history")
+    scan.delta.days.recent = { seconds = 1 }
+    sp:applyStatsResult(plan, { stats_scan = scan })
+    check(cache.days.recent.seconds == 75, "stale scan ignored")
+    cache.days.recent = nil
+    Source.refresh = function() return true end
+end
+
 -- A goal set here wins over an older server goal and is sent.
 reset()
 sp.settings.goal, sp.settings.goal_dirty = { books = 30, updated = now }, true
@@ -768,6 +790,34 @@ local nontouch_items = {}
 r_p:addToMainMenu(nontouch_items)
 check(nontouch_items.tangthu_sync_gesture == nil, "non-touch device omits taps_and_gestures entry")
 device_stub.isTouchDevice = nil
+
+-- Exercise the real incremental scanner with KOReader's column-oriented SQLite shape.
+do
+    local conn = { close = function() end }
+    function conn:exec(sql)
+        if sql:find("count(DISTINCT", 1, true) then
+            return { { "AAAA" }, { "2026-12-05" }, { 42 }, { 2 }, { now } }, 1
+        elseif sql:find("strftime", 1, true) then
+            return { { "AAAA" }, { "2026-12-05" }, { 7 }, { 42 } }, 1
+        elseif sql:find("max(b.title)", 1, true) then
+            return { { "AAAA" }, { "Book" }, { "Writer" }, {}, { 50 }, { 1 }, { now }, { 0.5 }, {} }, 1
+        end
+    end
+    stub("lua-ljsqlite3/init", { open = function() return conn end })
+    Source.hasDb = function() return true end
+    cache.meta.scanned, cache.meta.full_at = now, now
+    cache.days.old = { date = "2020-01-01", book = "old", seconds = 10 }
+    local ok, delta = Source.refresh(false, true)
+    local wire = cjson.decode(cjson.encode(delta))
+    check(ok and not wire.days.old and wire.days["2026-12-05|aaaa"].hours[8] == 42
+        and wire.books.aaaa.title == "Book", "incremental IPC includes recent hours and books only")
+    local full, replacement = Source.refresh(true, true)
+    check(full and not replacement and not cache.days.old, "full rescan replaces deleted history")
+    cache.remote.token = "previous-account"
+    Source.reset(true)
+    check(not cache.remote.token, "account reset clears snapshot token")
+    Source.hasDb = hasDb
+end
 
 if failures > 0 then
     print(failures .. " failure(s)")

@@ -253,7 +253,7 @@ local function str(v) return type(v) == "string" and v or nil end
 local function num(v) return type(v) == "number" and v or 0 end
 
 local function cleanRemote(resp, now)
-    local out = { days = {}, books = {}, aliases = {}, devices = {}, fetched_at = now }
+    local out = { days = {}, books = {}, aliases = {}, devices = {}, fetched_at = now, token = str(resp.token) }
     for _, d in ipairs(type(resp.days) == "table" and resp.days or {}) do
         if type(d) == "table" and str(d.date) and str(d.book) then
             local hours
@@ -308,16 +308,18 @@ function P:planStats(interactive, fetch)
     if not self:statsSyncOn() then return end
     local c, now = Source.cache(), os.time()
     if not interactive and now - (c.meta.attempted or c.remote.fetched_at or 0) < FETCH_EVERY then return end
+    -- Throttle immediately in memory. Persist the timestamp with the result
+    -- instead of rewriting the entire history before starting the worker.
     c.meta.attempted = now
-    Source.save()
     return { now = now, fetch = fetch, goal = self.settings.goal, goal_dirty = self.settings.goal_dirty,
-        revision = Source.revision }
+        revision = Source.revision, token = fetch and (str(c.remote.token) or "") or nil }
 end
 
 -- Only the worker reads SQLite and builds the potentially large upload.
 function P:prepareStats(plan)
     local has_db = Source.hasDb()
-    local refreshed = has_db and Source.refresh(false, true)
+    local refreshed, delta
+    if has_db then refreshed, delta = Source.refresh(false, true) end
     local c = Source.cache()
     local meta = c.meta
     local full = not meta.uploaded_full or plan.now - meta.uploaded_full > FULL_UPLOAD_EVERY
@@ -336,7 +338,12 @@ function P:prepareStats(plan)
     end
     local scan = { uploaded = meta.scanned or plan.now, full = full and refreshed or false }
     if refreshed then
-        scan.local_days, scan.local_books, scan.scanned, scan.full_at = c.days, c.books, meta.scanned, meta.full_at
+        scan.scanned, scan.full_at = meta.scanned, meta.full_at
+        if delta then
+            scan.delta = delta
+        else
+            scan.local_days, scan.local_books = c.days, c.books
+        end
     end
     return body, plan.fetch and self.device_id or nil, scan
 end
@@ -345,8 +352,14 @@ function P:applyStatsResult(plan, result)
     local c = Source.cache()
     local changed = false
     local scan = result.stats_scan
-    if scan and scan.local_days and Source.revision == plan.revision then
-        c.days, c.books = scan.local_days, scan.local_books
+    local old_goal, old_dirty = self.settings.goal, self.settings.goal_dirty
+    if scan and (scan.local_days or scan.delta) and Source.revision == plan.revision then
+        if scan.delta then
+            for id, row in pairs(scan.delta.days) do c.days[id] = row end
+            for id, row in pairs(scan.delta.books) do c.books[id] = row end
+        else
+            c.days, c.books = scan.local_days, scan.local_books
+        end
         c.meta.scanned, c.meta.full_at = scan.scanned, scan.full_at
         changed = true
     end
@@ -363,7 +376,10 @@ function P:applyStatsResult(plan, result)
         changed = true
     end
     local remote = result.stats_remote
-    if remote and not remote.error and type(remote.days) == "table" then
+    if remote and not remote.error and remote.unchanged == true and plan.token
+            and remote.token == plan.token and c.remote.token == plan.token then
+        c.remote.fetched_at = plan.now
+    elseif remote and not remote.error and type(remote.days) == "table" then
         c.remote = cleanRemote(remote, plan.now)
         self:adoptGoal(remote.goal)
         changed = true
@@ -372,7 +388,7 @@ function P:applyStatsResult(plan, result)
     end
     if changed then
         Source.save()
-        self:save()
+        if old_goal ~= self.settings.goal or old_dirty ~= self.settings.goal_dirty then self:save() end
         return true
     end
 end
@@ -381,6 +397,7 @@ function P:adoptGoal(g)
     if type(g) ~= "table" or type(g.books) ~= "number" then return end
     local mine = self.settings.goal
     if self.settings.goal_dirty and mine and (mine.updated or 0) >= (tonumber(g.updated) or 0) then return end
+    if mine and mine.books == g.books and mine.updated == g.updated then return end
     if not mine or (tonumber(g.updated) or 0) >= (mine.updated or 0) then
         self.settings.goal = { books = tonumber(g.books), updated = tonumber(g.updated) or 0 }
     end

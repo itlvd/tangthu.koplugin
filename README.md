@@ -76,3 +76,5 @@ When auto-sync is enabled, statistics sync in the background at most once per ho
 The actions *Tàng Thư: reading statistics*, *Tàng Thư: current book statistics*, and *Tàng Thư: reading achievements* can also be assigned to gestures.
 
 The sleep screen uses cached statistics to avoid scanning the database while the device sleeps. Open the statistics window to refresh totals. Use the final site URL for sign-in because authenticated requests do not follow redirects.
+
+On compatible servers, the plugin sends a snapshot token with the statistics request. If other devices have no changes, the server confirms the saved snapshot instead of sending the whole history. Older servers still return full snapshots. Incremental SQLite scans pass only the refreshed rows to the interface. Weekly full scans still replace local history to reflect deletions.
