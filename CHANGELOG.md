@@ -2,6 +2,29 @@
 
 Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
 
+## v1.2.7
+
+- Fetch no longer uploads edits. Sync transfers changed highlights in bounded pages. Stale deletions and simultaneous note edits stay pending for review.
+- Remember offline highlights and notes across close, sleep and sign-out. Reconnecting to the same account restores pending work.
+- Restore reading positions on a new copy on the same device, defer unsafe jumps and avoid automatic confirmation dialogs.
+- Reduce repeated Wi-Fi requests, skip unchanged statistics downloads and yield between groups of annotation updates. Install the updated API first.
+
+## v1.2.6
+
+- Highlights stay on the device when the book was edited and republished after you downloaded it, and land on the right text on both sides (needs the updated Tàng Thư server).
+- Notes longer than 5,000 characters are no longer cut on the device. The website still shows the first 5,000.
+- Sync the highlight style (lighten, underline, strikethrough, invert), and keep colors the website lacks, such as orange, on highlights made there.
+- If the built-in Progress sync was syncing automatically with Tàng Thư, auto-fetch and auto-upload are now switched on when this plugin takes over. You can turn them off in the Tàng Thư menu.
+- Say so when the latest position is in a chapter your download does not have, also when the server already knows it.
+
+## v1.2.5
+
+- Keep every reading position that was not uploaded yet, also with manual sync: read, close the book, then sync later from the book or the library and it is sent. Before, only pages turned since opening the book counted.
+- Send how long ago a position was read, so an offline or delayed upload no longer replaces newer reading on the web or another device (needs the updated Tàng Thư server).
+- Ask before jumping when you read both here and elsewhere, and offer the web position that a sync just replaced.
+- With auto-upload on, locking the device with a book open saves the position and sends it after waking or when Wi-Fi returns.
+- No longer jump to page 1 when the synced chapter is missing from an older download. The plugin says so and suggests downloading the book again.
+
 ## v1.2.4
 
 - Keep pending reading positions when closing a book during suspend. Defer new uploads until the device wakes.

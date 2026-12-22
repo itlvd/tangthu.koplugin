@@ -152,7 +152,7 @@ local function newReader(kosync_settings)
             end,
             saveSetting = function() end,
         },
-        document = { file = "/books/a.epub", info = { has_pages = false } },
+        document = { file = "/books/a.epub", isXPointerInDocument = function() return true end, info = { has_pages = false } },
         rolling = {
             xp = "/body/DocFragment[2]/body/p[3]/text().0",
             getLastProgress = function(self) return self.xp end,
@@ -213,9 +213,32 @@ check(getmetatable(ui.kosync) == nil, "only instance fields are replaced")
 local _, ui2 = newReader({ username = "x", userkey = "y", custom_server = "https://sync.koreader.rocks" })
 check(ui2.kosync._tangthu == nil and ui2.kosync.onPageUpdate ~= nil, "other kosync server left alone")
 
+-- 4a. Built-in sync that ran by itself keeps doing so, until turned off here.
+check(p.settings.auto_push == nil and p.settings.auto_pull == nil, "built-in sync was manual: stays manual")
+local ps = p.settings -- shared by every instance
+local function handover(extra, keep)
+    if not keep then ps.auto_push, ps.auto_pull, ps.kosync_auto_kept = nil, nil, nil end
+    local s = { username = "ban-doc", userkey = "k", custom_server = "https://sach.example/kosync", auto_sync = true }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    newReader(s)
+end
+handover()
+check(ps.auto_push == true and ps.auto_pull == true, "automatic sync kept")
+ps.auto_push, ps.auto_pull = nil, nil
+handover(nil, true)
+check(ps.auto_push == nil and ps.auto_pull == nil, "automatic sync switched on only once")
+ps.kosync_auto_kept, ps.auto_push = nil, false
+handover(nil, true)
+check(ps.auto_push == false and ps.auto_pull == nil, "turned off here before: stays off")
+handover{ sync_forward = 3, sync_backward = 3 }
+check(ps.auto_push == true and ps.auto_pull == nil, "never jumping is kept too")
+handover{ custom_server = "https://sync.koreader.rocks" }
+check(ps.auto_push == nil, "automatic sync with another server changes nothing")
+ps.auto_push, ps.auto_pull, ps.kosync_auto_kept = nil, nil, nil
+
 -- 4b. By default nothing syncs by itself (manual sync, never blocks the UI).
 reset()
-responses["PUT /syncs/progress"] = { 200, { document = "x", timestamp = 1 } }
+responses["PUT /syncs/progress"] = { 200, { document = "0123456789abcdef0123456789abcdef", timestamp = 1 } }
 p:onReaderReady()
 p:onPageUpdate(5)
 p:onResume()
@@ -235,7 +258,7 @@ p.settings.goal_dirty = true
 ui.annotation = { annotations = {} }
 ui.rolling.xp = "/body/DocFragment[3]/body/p[1]/text().0"
 responses["PUT /tangthu/sync"] = { 200, { api = 4, progress = { { timestamp = 1 } },
-    pull = {}, annotations = { annotations = {} }, stats = { ok = true }, stats_remote = { days = {} } } }
+    pull = {}, annotation_delta = { annotations = {}, removed = {}, conflicts = {} }, stats = { ok = true }, stats_remote = { token = "snapshot", days = { { date = "2025-01-01", book = "a", seconds = 42 } } } } }
 p:onTangThuSync()
 check(#requests == 0, "manual sync returns before the network request")
 local busy_seen = false
@@ -247,8 +270,15 @@ drainScheduled()
 local batch = requests[1]
 check(#requests == 1 and batch.url == "https://sach.example/kosync/tangthu/sync", "one request through the site")
 check(batch.body.progress[1].progress == ui.rolling.xp and batch.body.pull
-    and batch.body.annotations and batch.body.stats and batch.body.stats_fetch == "DEVICE-A", "batch includes progress and statistics")
+    and batch.body.annotation_delta and batch.body.stats and batch.body.stats_fetch == "DEVICE-A", "batch includes progress and statistics")
 check(not next(p.queue), "acknowledged positions removed from queue")
+check(batch.body.stats_token == "", "opt in to conditional download")
+reset()
+responses["PUT /tangthu/sync"] = { 200, { api = 4, stats_remote = { unchanged = true, token = "snapshot" } } }
+p:sync{ stats = true, interactive = true }
+drainScheduled()
+check(requests[1].body.stats_token == "snapshot", "send cached token")
+check(require("tangthu_stats/source").cache().remote.days[1].seconds == 42, "retain unchanged snapshot")
 ui.annotation = nil
 ui.rolling.xp = "/body/DocFragment[2]/body/p[3]/text().0"
 responses["PUT /tangthu/sync"] = nil -- Remaining scenarios also exercise a legacy server.
@@ -361,6 +391,7 @@ check(requests[#requests] and requests[#requests].method == "GET", "pulled after
 local pull = responses["GET /syncs/progress/0123456789abcdef0123456789abcdef"][2]
 pull.device_id = "tangthu-web"
 pull.timestamp = os.time() + 10
+pull.progress = "/body/DocFragment[10]/body/p[1]/text().0"
 reset()
 p:onTangThuPull()
 p:onPageUpdate(21)
@@ -413,6 +444,11 @@ stored["/settings/tangthu.lua"] = nil
 local hp, hui = newReader(nil)
 hp.settings.site, hp.settings.username, hp.settings.userkey = "https://sach.example", "ban-doc", "k"
 hp.settings.auto_push = true
+-- Probe the old server before exercising full snapshot compatibility.
+hp.settings.sync_highlights = false
+hp:pull(false)
+drainScheduled()
+hp.settings.sync_highlights = true
 local texts = { [P .. "0"] = "Mở đầu", [P .. "10"] = "chữ" }
 local A = { pos0 = P .. "0", pos1 = P .. "6", page = P .. "0", text = "Mở đầu", note = "n1", color = "yellow",
     drawer = "lighten", datetime = "2026-12-05 10:00:00" }
@@ -438,7 +474,7 @@ responses["PUT /tangthu/annotations"] = { 200, { book = "gio", annotations = {
     { id = "web-1", pos0 = P .. "10", pos1 = P .. "13", text = "chữ", note = "", color = "red", drawer = "lighten",
       created = 1700000000000 },
 } } }
-hp:pull(false)
+hp:sync{ push = true, pull = true }
 drainScheduled()
 local sent = requests[#requests]
 check(sent and sent.method == "PUT" and sent.url == "https://sach.example/kosync/tangthu/annotations", "highlight sync request")
@@ -457,7 +493,7 @@ reset()
 responses["PUT /tangthu/annotations"] = { 200, { annotations = {
     { id = "web-1", pos0 = P .. "10", pos1 = P .. "13", text = "chữ", note = "mới", color = "red" },
 } } }
-hp:pull(false)
+hp:sync{ push = true, pull = true }
 drainScheduled()
 sent = requests[#requests]
 local ids, changed = {}, false
@@ -501,9 +537,51 @@ responses["PUT /tangthu/annotations"] = { 200, { annotations = {
     { id = "web-3", pos0 = P .. "30", pos1 = P .. "33", text = "khác", color = "blue" },
 } } }
 texts[P .. "30"] = "không khớp"
-hp:pull(false)
+hp:sync{ push = true, pull = true }
 drainScheduled()
 check(findHL(P .. "30") == nil and hp.highlight_base[D]["web-3"] == nil, "mismatching text skipped")
+
+-- 16b. Styles, the device's own place, and long notes.
+do
+    local long = ("ă"):rep(6000)
+    local h = findHL(P .. "10")
+    local function sync(list)
+        reset()
+        responses["PUT /tangthu/annotations"] = { 200, { annotations = list } }
+        hp:sync{ push = true, pull = true }
+        drainScheduled()
+        for _, a in ipairs(requests[#requests].body.annotations) do if a.pos0 == P .. "10" then return a end end
+    end
+    local function web1(drawer, note, color)
+        return { { id = "web-1", pos0 = P .. "10", pos1 = P .. "13", text = "chữ", note = note or "", color = color or "red",
+            drawer = drawer } }
+    end
+    -- State of a version before 1.2.6: the local style is kept, then sent.
+    hp.highlight_base[D]["web-1"] = { k = h.pos0 .. "|" .. h.pos1, n = h.note or "", c = h.color }
+    h.drawer = "underscore"
+    check(not sync(web1("lighten", h.note)).changed and h.drawer == "underscore", "style from before the update kept")
+    local a = sync(web1("underscore", h.note))
+    check(a.changed == true and a.drawer == "underscore", "and sent next time")
+    check(not sync(web1("underscore", h.note)).changed, "style sent once")
+    sync(web1("invert", h.note))
+    check(h.drawer == "invert", "style changed elsewhere applied")
+    h.drawer = "strikeout"
+    check(sync(web1("strikeout", h.note)).changed == true and h.drawer == "strikeout", "style change sent")
+    -- A server that does not store styles never undoes one.
+    h.drawer = "underscore"
+    sync(web1("lighten", h.note))
+    check(not sync(web1("lighten", h.note)).changed and h.drawer == "underscore", "older server does not undo a style")
+    sync(web1("bogus", h.note))
+    check(h.drawer == "underscore", "unknown style ignored")
+    h.color, h.note = "orange", long
+    check(sync(web1("underscore", long, "orange")).changed == true, "color and note sent")
+    sync(web1("underscore", long, "orange"))
+    check(h.color == "orange" and h.note == long, "color and long note stay")
+    -- The server places it elsewhere: still the same highlight.
+    local count = #hui.annotation.annotations
+    sync{ { id = "web-1", pos0 = P .. "50", pos1 = P .. "53", text = "chữ", note = long, color = "orange", drawer = "underscore" } }
+    check(findHL(P .. "10") == h and #hui.annotation.annotations == count, "highlight kept where the device has it")
+end
 
 -- 17. Turned off, or a server without highlight sync: nothing is sent.
 reset()
@@ -567,6 +645,21 @@ sp:syncStats(false, true)
 drainScheduled()
 check(#requests == 1 and #requests[1].body.days == 1 and requests[1].body.days[1].seconds == 600, "only recent rows re-sent")
 
+-- Incremental worker replies must not duplicate older history or overwrite a newer UI edit.
+do
+    local plan = sp:planStats(true, true)
+    Source.refresh = function() return true, { days = { recent = { seconds = 75 } }, books = {} } end
+    local _, _, scan = sp:prepareStats(plan)
+    check(scan.delta and not scan.local_days and not scan.local_books, "worker returns only incremental rows")
+    sp:applyStatsResult(plan, { stats_scan = scan })
+    check(cache.days.recent.seconds == 75 and cache.days["2020-01-01|aaaa"].seconds == 60, "delta retains history")
+    scan.delta.days.recent = { seconds = 1 }
+    sp:applyStatsResult(plan, { stats_scan = scan })
+    check(cache.days.recent.seconds == 75, "stale scan ignored")
+    cache.days.recent = nil
+    Source.refresh = function() return true end
+end
+
 -- A goal set here wins over an older server goal and is sent.
 reset()
 sp.settings.goal, sp.settings.goal_dirty = { books = 30, updated = now }, true
@@ -595,6 +688,7 @@ check(#requests == 0 and sp.stats_unsupported, "server without statistics rememb
 -- File manager: no document, no sync of positions, statistics still work.
 reset()
 local fm = TangThu:new{ ui = { menu = { registerToMainMenu = function() end } } }
+fm.queue[D] = nil -- left by the scenarios above; the file manager does send those
 fm.settings.site, fm.settings.username, fm.settings.userkey = "https://sach.example", "ban-doc", "k"
 fm:onSuspend()
 fm:onResume()
@@ -768,6 +862,462 @@ local nontouch_items = {}
 r_p:addToMainMenu(nontouch_items)
 check(nontouch_items.tangthu_sync_gesture == nil, "non-touch device omits taps_and_gestures entry")
 device_stub.isTouchDevice = nil
+
+-- 21. Reading position (1.2.5): what was read is never lost, never undoes newer
+-- reading, and never jumps to a place this file does not have.
+local function XP(chapter, p) return "/body/DocFragment[" .. chapter .. "]/body/p[" .. p .. "]/text().0" end
+stored["/settings/tangthu.lua"] = nil
+local shared_doc = {}
+local function openBook(xp)
+    local plugin, view = newReader(nil)
+    view.doc_settings.readSetting = function(_, key)
+        if key == "partial_md5_checksum" then return D end
+        return shared_doc[key]
+    end
+    view.doc_settings.saveSetting = function(_, key, value) shared_doc[key] = value end
+    view.rolling.xp = xp
+    plugin.settings.sync_highlights = false
+    plugin:onReaderReady()
+    return plugin, view
+end
+local function turn(plugin, view, xp) view.rolling.xp = xp; plugin:onPageUpdate(1) end
+local function web(xp, timestamp)
+    return { progress = xp, percentage = 0.5, device = "Tàng Thư Web", device_id = "tangthu-web", timestamp = timestamp,
+        age = os.time() - timestamp, tangthu = { chapter = "Chương web" } }
+end
+local function own(xp) return { progress = xp, percentage = 0.5, device = "Kobo_test", device_id = "DEVICE-A", timestamp = os.time() } end
+local function answer(body) body.api = 4; responses["PUT /tangthu/sync"] = { 200, body } end
+local function question()
+    for _, w in ipairs(shown) do if w.ok_callback then return w end end
+end
+local function sentPosition() return requests[1] and requests[1].body.progress and requests[1].body.progress[1] end
+local clock, real_time = 0, os.time
+os.time = function(t) if t then return real_time(t) end return real_time() + clock end
+
+-- Manual sync only: read, close, reopen, Sync sends it with its age.
+local rp, rui = openBook(XP(2, 1))
+rp.settings.auto_push, rp.settings.auto_pull = nil, nil
+for k in pairs(rp.queue) do rp.queue[k] = nil end
+-- (signed in like scenario 13)
+rp.settings.site, rp.settings.username, rp.settings.userkey = "https://sach.example", "ban-doc", "k"
+rp.settings.silent_jump = true
+reset()
+turn(rp, rui, XP(9, 4))
+rp:onCloseDocument()
+drainScheduled()
+check(#requests == 0 and rp.queue[D] and rp.queue[D].progress == XP(9, 4), "manual sync: closing keeps the position, sends nothing")
+clock = clock + 3600
+rp, rui = openBook(XP(9, 4))
+answer{ progress = { { timestamp = 1 } }, pull = own(XP(9, 4)) }
+rp:onTangThuSync()
+drainScheduled()
+local at = sentPosition()
+check(at and at.progress == XP(9, 4) and at.age == 3600 and at.read_at == nil, "position read before closing sent with its age")
+check(#events == 0 and rp.queue[D] == nil, "stays on the page, nothing left to send")
+
+-- The same from the library.
+turn(rp, rui, XP(9, 6))
+rp:onCloseDocument()
+drainScheduled()
+reset()
+answer{ progress = { { timestamp = 1 } } }
+local rlib = TangThu:new{ ui = { menu = { registerToMainMenu = function() end } } }
+rlib:onTangThuSync()
+drainScheduled()
+check(sentPosition() and sentPosition().progress == XP(9, 6) and not next(rlib.queue), "library sync sends it")
+check(toasts()[1] == "Reading position uploaded to Tàng Thư.", "library sync says so")
+
+-- Nothing read: nothing sent, and the newer web position is taken at once.
+reset()
+rp, rui = openBook(XP(9, 6))
+answer{ pull = web(XP(12, 1), os.time() - 60) }
+rp:onTangThuSync()
+drainScheduled()
+check(sentPosition() == nil and rui.rolling.xp == XP(12, 1) and not question(), "nothing read here: jumps without asking")
+
+-- Read here before the web went further: the server keeps the web's, ask.
+reset()
+turn(rp, rui, XP(12, 2))
+clock = clock + 600
+answer{ progress = { { timestamp = 1, stale = true } }, pull = web(XP(20, 1), os.time() - 60) }
+rp:onTangThuSync()
+drainScheduled()
+check(sentPosition().age == 600, "age of the older position")
+check(#events == 0 and question() and question().text:find("Chương web", 1, true), "both sides read: ask before jumping")
+question().ok_callback()
+check(rui.rolling.xp == XP(20, 1) and not next(rp.queue), "jump accepted")
+
+-- A page turned here just before Sync is newer, but the web position it
+-- replaces is still offered. Staying needs nothing more.
+reset()
+turn(rp, rui, XP(20, 2))
+local replaced = web(XP(30, 1), os.time() - 60)
+answer{ progress = { { timestamp = 1, replaced = replaced } }, pull = own(XP(20, 2)) }
+rp:onTangThuSync()
+drainScheduled()
+check(sentPosition().want_replaced == true, "asks the server what it replaces")
+check(#events == 0 and question(), "replaced position offered")
+reset()
+turn(rp, rui, XP(20, 3))
+rp:onTangThuSync()
+drainScheduled()
+check(not question(), "offered once")
+reset()
+turn(rp, rui, XP(20, 4))
+replaced.progress = XP(31, 1)
+rp:onTangThuSync()
+drainScheduled()
+answer{ progress = { { timestamp = 1 } } }
+requests = {}
+question().ok_callback()
+drainScheduled()
+check(rui.rolling.xp == XP(31, 1) and sentPosition() and sentPosition().progress == XP(31, 1),
+    "jumping to the replaced position makes it current again")
+
+-- Declined: an automatic sync does not jump there later, not even after reopening.
+reset()
+rp.settings.auto_pull = true
+turn(rp, rui, XP(31, 2))
+clock = clock + 600
+answer{ progress = { { timestamp = 1, stale = true } }, pull = web(XP(40, 1), os.time() - 60) }
+rp:onTangThuSync()
+drainScheduled()
+check(question(), "asked")
+rp:onResume()
+drainScheduled()
+rp:onCloseDocument()
+rp, rui = openBook(XP(31, 2))
+drainScheduled()
+check(#events == 0, "a declined position is not applied by itself")
+
+-- Auto fetch alone still works while a read position waits in the queue.
+reset()
+turn(rp, rui, XP(31, 5))
+rp:onSuspend()
+check(rp.queue[D] and #requests == 0, "locking saves the position without network")
+clock = clock + 600
+answer{ pull = web(XP(41, 1), os.time() - 60) }
+rp:onResume()
+drainScheduled()
+check(sentPosition() == nil and #events == 0 and not question() and rp.queue[D], "automatic fetch defers without blocking or discarding local progress")
+reset()
+answer{ pull = web(XP(42, 1), os.time() - 1200) }
+rp:pull(false)
+drainScheduled()
+check(#events == 0 and not question(), "web position older than the unsent one ignored")
+
+-- Locked with the book open: sent when the device wakes.
+rp.settings.auto_pull, rp.settings.auto_push = nil, true
+reset()
+turn(rp, rui, XP(32, 1))
+rp:onSuspend()
+drainScheduled()
+check(#requests == 0, "nothing sent while asleep")
+clock = clock + 120
+answer{ progress = { { timestamp = 1 } } }
+rp:onResume()
+rp:onNetworkConnected()
+drainScheduled()
+check(#requests == 1 and sentPosition().progress == XP(32, 1) and sentPosition().age == 120 and not requests[1].body.pull,
+    "sent once after waking")
+reset()
+rp:onSuspend()
+rp:onResume()
+drainScheduled()
+check(#requests == 0, "nothing new: waking makes no request")
+
+-- A redraw is not reading: the time of an unsent position is kept.
+turn(rp, rui, XP(32, 2))
+rp:onSuspend()
+local read_at = rp.queue[D].read_at
+clock = clock + 60
+rp:onPageUpdate(1)
+rp:onSuspend()
+check(rp.queue[D].read_at == read_at, "redraw keeps the reading time")
+rp:onResume()
+drainScheduled()
+
+-- An explicit upload always wins.
+reset()
+clock = clock + 3600
+rp:onTangThuPush()
+drainScheduled()
+check(sentPosition().age == 0 and sentPosition().want_replaced == nil, "explicit upload counts as read now")
+
+-- A chapter this file does not have.
+reset()
+rui.document.isXPointerInDocument = function(_, xp) return tonumber(xp:match("DocFragment%[(%d+)")) <= 100 end
+answer{ pull = web(XP(110, 1), os.time() - 5) }
+rp:onTangThuPull()
+drainScheduled()
+check(#events == 0 and rui.rolling.xp == XP(32, 2), "does not jump to a missing chapter")
+check(toasts()[1] and toasts()[1]:find("not in this file", 1, true), "says why")
+
+-- The server knows that already.
+reset()
+answer{ pull = { missing = web(nil, os.time() - 4) } }
+rp:onTangThuPull()
+drainScheduled()
+check(#events == 0 and toasts()[1] and toasts()[1]:find("not in this file", 1, true)
+    and toasts()[1]:find("Chương web", 1, true), "missing chapter named by the server")
+
+-- An older server: separate requests, no ages expected back.
+reset()
+responses["PUT /tangthu/sync"] = nil
+local legacy_pull = responses["GET /syncs/progress/" .. D]
+responses["GET /syncs/progress/" .. D] = { 200, own(XP(33, 1)) }
+turn(rp, rui, XP(33, 1))
+rp:onTangThuSync()
+drainScheduled()
+check(#events == 0 and not next(rp.queue), "older server still gets the position")
+responses["GET /syncs/progress/" .. D] = legacy_pull
+-- 22. Versioned deltas on a batch server. Keep UI changes and acknowledgments
+-- separate so the tests exercise the asynchronous job queue.
+do
+    local p, view = openBook(XP(50, 1))
+    p:signIn("https://sach.example","ban-doc","key",true)
+    drainScheduled()
+    p.settings.auto_pull, p.settings.auto_push = false, false
+    p.settings.sync_highlights, p.settings.sync_stats = true, false
+    p.highlight_base[D], p.outbox[D], p.invalid[D], p.queue[D] = nil, nil, nil, nil
+    local a = { pos0 = P.."1", pos1 = P.."4", text = "abc", color = "yellow", drawer = "lighten", note = "private" }
+    view.annotation = { annotations = { a } }
+    function view.annotation:getItemIndex(item)
+        for i,x in ipairs(self.annotations) do if item == x then return i end end
+    end
+    function view.annotation:addItem(item) table.insert(self.annotations,item); return #self.annotations end
+    local function reply(rows, removed, conflicts)
+        answer{ annotation_delta = { annotations = rows or {}, removed = removed or {}, conflicts = conflicts or {} } }
+    end
+    local function row(note, v)
+        return { id = "x", version = v, pos0 = a.pos0, pos1 = a.pos1, text = a.text, color = a.color,
+            drawer = a.drawer, note = note }
+    end
+    local function req() return requests[1].body.annotation_delta end
+    reset()
+    reply()
+    p:onTangThuPull()
+    drainScheduled()
+    check(req().pull and not next(req().annotations) and not next(req().delete)
+        and not cjson.encode(req()):find("private",1,true), "fetch does not send a private note")
+    check(p.outbox[D] and #view.annotation.annotations == 1, "fetch preserves pending edits")
+    reset()
+    p.settings.auto_push = true
+    p:onSuspend()
+    check(#requests == 0, "offline outbox does not turn on Wi-Fi")
+    reply{row("private",1)}
+    p:onResume()
+    drainScheduled()
+    check(req().annotations[1].note == "private" and not p.outbox[D], "note-only changes on wake")
+    reset()
+    a.color = "red"
+    reply{row("web edit",2)}
+    p:onTangThuSync()
+    drainScheduled()
+    local prev = req().annotations[1].previous
+    check(prev.color == "yellow" and not prev.note and a.note == "web edit", "only changed field marked")
+    reset()
+    local saves, save = 0, p.save
+    p.save = function() saves = saves + 1 end
+    reply()
+    p:onTangThuPull()
+    drainScheduled()
+    check(req().known.x == 2 and not next(req().annotations) and saves == 0, "unchanged delta skips flush")
+    p.save = save
+    reset()
+    a.note = "mine"
+    reply({row("theirs",3)}, {}, {"x"})
+    p:onTangThuSync()
+    drainScheduled()
+    check(a.note == "mine" and p.outbox[D], "conflict retains both copies")
+    reset()
+    a.note = "web edit"
+    reply()
+    p:onTangThuPull()
+    drainScheduled()
+    check(not p.outbox[D] and #view.annotation.annotations == 1, "omission is not a tombstone")
+    a.text = ""
+    reset()
+    reply({}, {"x"})
+    p:onTangThuSync()
+    drainScheduled()
+    check(not req() and p.invalid[D] and #view.annotation.annotations == 1, "invalid snapshot blocked")
+    a.text = "abc"
+    view.annotation.annotations[2] = a
+    reset()
+    p:onTangThuSync()
+    drainScheduled()
+    check(not req() and p.invalid[D], "ambiguous ranges blocked")
+    view.annotation.annotations[2] = nil
+    a.note = "offline"
+    online = false
+    reset()
+    p:onCloseDocument()
+    drainScheduled()
+    check(#requests == 0 and p.outbox[D], "offline close keeps changes")
+    online = true
+    local library = TangThu:new{ ui = { menu = { registerToMainMenu = function() end } } }
+    reset()
+    answer{annotation_delta = {error={status=503}}}
+    library:onTangThuSync()
+    drainScheduled()
+    check(req().annotations[1].note == "offline" and p.outbox[D], "library retry after transient error")
+    reset()
+    reply{row("offline",3)}
+    library:onTangThuSync()
+    drainScheduled()
+    check(not p.outbox[D], "library upload acknowledged")
+    p:onReaderReady()
+    reset()
+    view.annotation.annotations = {}
+    reply({},{"x"})
+    p:onTangThuSync()
+    drainScheduled()
+    check(req().delete.x == 3 and not p.outbox[D], "explicit delete uses the acknowledged version")
+    reset()
+    local rows = {}
+    for i=1,32 do
+        rows[i] = { id="r"..i, version=1, pos0=P..(2*i), pos1=P..(2*i+1), text="x", color="red", drawer="lighten" }
+    end
+    reply(rows)
+    p:onTangThuPull()
+    runScheduled()
+    check(#view.annotation.annotations == 12, "large applies yield to UI")
+    drainScheduled()
+    check(#view.annotation.annotations == 32, "all slices applied")
+    reset()
+    p.settings.auto_pull = true
+    reply()
+    for _=1,10 do p:onNetworkConnected(); drainScheduled() end
+    check(#requests == 1, "reconnect storm limited")
+    reset()
+    answer{pull=own(XP(50,8))}
+    p:onTangThuPull()
+    drainScheduled()
+    check(view.rolling.xp == XP(50,8), "restore same-device position on a different copy")
+    reset()
+    -- Page and resume coverage
+    -- A page of acknowledgements drains a bounded part of the outbox.
+    local Delta = require("tangthu_delta")
+    local bulk = string.rep("d",32)
+    p.outbox[bulk] = { edits={}, deleted={} }
+    for i=1,3001 do
+        local item = {pos0=XP(i,1),pos1=XP(i,2),text="x",note="n",color="yellow",drawer="lighten"}
+        p.outbox[bulk].edits[item.pos0.."|"..item.pos1] = item
+    end
+    local pages,total = 0,0
+    while p.outbox[bulk] and pages<20 do
+        local q, snap = Delta.plan(p,bulk,true,false,{}, {})
+        local list = cjson.decode(cjson.encode(q.annotations))
+        check(#list<=192, "write page bounded")
+        for _,r in ipairs(list) do
+            total = total + 1
+            r.id, r.version = "bulk-"..total, 1
+        end
+        Delta.apply(p,q,snap,{annotations=list,removed={},conflicts={}},function()return false end,function()end)
+        pages = pages + 1
+    end
+    check(total==3001 and pages==16 and not p.outbox[bulk], "more than 3000 highlights in bounded pages")
+    p.highlight_base[bulk] = nil
+    reset()
+    answer{annotation_delta={annotations={},removed={},conflicts={},next="page-a"}}
+    p:onTangThuPull()
+    runScheduled()
+    reply()
+    drainScheduled()
+    check(#requests==2 and requests[2].body.annotation_delta.after=="page-a"
+        and not requests[2].body.pull, "read cursor continues without repeating progress")
+    reset()
+    turn(p,view,XP(50,12))
+    p.settings.auto_push, p.settings.auto_pull = true,true
+    p:onSuspend()
+    clock=clock+100
+    answer{progress={{timestamp=1,stale=true}},pull=web(XP(50,15),os.time()-10),
+        annotation_delta={annotations={},removed={},conflicts={}}}
+    p:onResume()
+    drainScheduled()
+    check(view.rolling.xp==XP(50,15) and not question(), "authoritative stale result does not block reading")
+    reset()
+    view.document.isXPointerInDocument = function() error("unavailable") end
+    answer{pull=web(XP(50,9),os.time())}
+    p:onTangThuPull()
+    drainScheduled()
+    check(#events == 0, "cannot jump after xpointer validation fails")
+    reset()
+    turn(p,view,XP(51,1))
+    p:onSuspend()
+    clock = clock - 3600
+    p:onResume()
+    drainScheduled()
+    check(not sentPosition() and p.queue[D], "reversed clock never turns an old position into a fresh upload")
+    clock = clock + 3600
+    reset()
+    for i=1,70 do
+        local id=string.format("%032x",i)
+        p.queue[id] = {document=id,progress="1",read_at=os.time()}
+    end
+    answer{progress={{error={status=429}}}}
+    p:onTangThuPush()
+    drainScheduled()
+    check(#requests[1].body.progress == 50 and sentPosition().document == D and p.queue[D], "bounded queue prioritizes open book and keeps failures")
+    local user,site = p.settings.username,p.settings.site
+    p:signOut()
+    check(not next(p.queue), "other accounts cannot see waiting positions")
+    p.settings.username,p.settings.site,p.settings.userkey = user,site,"key"
+    p:restoreAccount()
+    check(p.queue[D], "same account recovers offline queue")
+end
+os.time = real_time
+-- Exercise the real incremental scanner with KOReader's column-oriented SQLite shape.
+do
+    local conn = { close = function() end }
+    function conn:exec(sql)
+        if sql:find("count(DISTINCT", 1, true) then
+            return { { "AAAA" }, { "2026-12-05" }, { 42 }, { 2 }, { now } }, 1
+        elseif sql:find("strftime", 1, true) then
+            return { { "AAAA" }, { "2026-12-05" }, { 7 }, { 42 } }, 1
+        elseif sql:find("max(b.title)", 1, true) then
+            return { { "AAAA" }, { "Book" }, { "Writer" }, {}, { 50 }, { 1 }, { now }, { 0.5 }, {} }, 1
+        end
+    end
+    stub("lua-ljsqlite3/init", { open = function() return conn end })
+    Source.hasDb = function() return true end
+    cache.meta.scanned, cache.meta.full_at = now, now
+    cache.days.old = { date = "2020-01-01", book = "old", seconds = 10 }
+    local ok, delta = Source.refresh(false, true)
+    local wire = cjson.decode(cjson.encode(delta))
+    check(ok and not wire.days.old and wire.days["2026-12-05|aaaa"].hours[8] == 42
+        and wire.books.aaaa.title == "Book", "incremental IPC includes recent hours and books only")
+    local full, replacement = Source.refresh(true, true)
+    check(full and not replacement and not cache.days.old, "full rescan replaces deleted history")
+    cache.remote.token = "previous-account"
+    Source.reset(true)
+    check(not cache.remote.token, "account reset clears snapshot token")
+    Source.hasDb = hasDb
+end
+
+-- Exercise cancellation with the real poller and a stub child process.
+do
+    reset()
+    local orig, posix = package.loaded.ffi, package.loaded["ffi/posix"]
+    local killed, closed, done = 0, 0, 0
+    package.loaded.ffi = { new = function() return {} end, C = { close = function() closed = closed + 1 end } }
+    package.loaded["ffi/posix"] = {}
+    local u = require("ffi/util")
+    u.runInSubProcess = function() return 42,17 end
+    u.isSubProcessDone = function() return killed > 0 end
+    u.getNonBlockingReadSize = function() return 0 end
+    u.terminateSubProcess = function() killed = killed + 1 end
+    u.writeToFD = function() end
+    local worker = dofile(plugin_dir.."/tangthu_net.lua")
+    worker.run(function() end,function(result) if result == nil then done = done + 1 end end)
+    runScheduled()
+    worker.cancel()
+    worker.cancel()
+    drainScheduled()
+    check(killed == 1 and closed == 1 and done == 1, "sleep cancels once and releases the worker")
+    package.loaded.ffi, package.loaded["ffi/posix"] = orig,posix
+end
 
 if failures > 0 then
     print(failures .. " failure(s)")

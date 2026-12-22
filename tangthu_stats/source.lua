@@ -123,6 +123,9 @@ function M.refresh(force_full, memory_only, quick)
     local now = os.time()
     local full = force_full or not c.meta.scanned or (not quick and now - (c.meta.full_at or 0) > M.FULL_RESCAN)
     local since = full and 0 or dayBefore(c.meta.scanned)
+    -- The subprocess shares the old cache at fork time. Only send the
+    -- refreshed keys back unless this scan rebuilt the entire database.
+    local delta = memory_only and not full and { days = {}, books = {} }
     local ok, err = pcall(function()
         local days = query(conn, string.format([[
             SELECT b.md5, %s, sum(p.duration), count(DISTINCT p.page), max(p.start_time)
@@ -151,7 +154,7 @@ function M.refresh(force_full, memory_only, quick)
 
         if full then c.days, c.books = {}, {} end
         local scanned = full and 0 or c.meta.scanned
-        local fresh = {}
+        local fresh = delta and delta.days or {}
         for _, r in ipairs(days) do
             local md5, date = r[1]:lower(), r[2]
             local id = date .. "|" .. md5
@@ -174,8 +177,10 @@ function M.refresh(force_full, memory_only, quick)
                 pages = r[5] or 0, first_read = r[6] or 0, last_read = r[7] or 0,
                 progress = math.min(1, r[8] or 0),
                 finished_at = r[9] or 0,
+                touched = prev.touched,
                 marked_at = prev.marked_at, -- set from KOReader's book status
             }
+            if delta then delta.books[md5] = c.books[md5] end
         end
         c.meta.scanned = scanned > 0 and scanned or c.meta.scanned
         if full then c.meta.full_at = now end
@@ -186,7 +191,7 @@ function M.refresh(force_full, memory_only, quick)
         return false
     end
     if not memory_only then M.save() end
-    return true
+    return true, delta
 end
 
 -- Records KOReader's "Finished" book status (or clears it).
