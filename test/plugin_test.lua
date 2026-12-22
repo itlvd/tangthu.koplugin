@@ -595,6 +595,7 @@ check(#requests == 0 and sp.stats_unsupported, "server without statistics rememb
 -- File manager: no document, no sync of positions, statistics still work.
 reset()
 local fm = TangThu:new{ ui = { menu = { registerToMainMenu = function() end } } }
+fm.queue[D] = nil -- left by the scenarios above; the file manager does send those
 fm.settings.site, fm.settings.username, fm.settings.userkey = "https://sach.example", "ban-doc", "k"
 fm:onSuspend()
 fm:onResume()
@@ -768,6 +769,208 @@ local nontouch_items = {}
 r_p:addToMainMenu(nontouch_items)
 check(nontouch_items.tangthu_sync_gesture == nil, "non-touch device omits taps_and_gestures entry")
 device_stub.isTouchDevice = nil
+
+-- 21. Reading position (1.2.5): what was read is never lost, never undoes newer
+-- reading, and never jumps to a place this file does not have.
+local function XP(chapter, p) return "/body/DocFragment[" .. chapter .. "]/body/p[" .. p .. "]/text().0" end
+stored["/settings/tangthu.lua"] = nil
+local shared_doc = {}
+local function openBook(xp)
+    local plugin, view = newReader(nil)
+    view.doc_settings.readSetting = function(_, key)
+        if key == "partial_md5_checksum" then return D end
+        return shared_doc[key]
+    end
+    view.doc_settings.saveSetting = function(_, key, value) shared_doc[key] = value end
+    view.rolling.xp = xp
+    plugin.settings.sync_highlights = false
+    plugin:onReaderReady()
+    return plugin, view
+end
+local function turn(plugin, view, xp) view.rolling.xp = xp; plugin:onPageUpdate(1) end
+local function web(xp, timestamp)
+    return { progress = xp, percentage = 0.5, device = "Tàng Thư Web", device_id = "tangthu-web", timestamp = timestamp,
+        age = os.time() - timestamp, tangthu = { chapter = "Chương web" } }
+end
+local function own(xp) return { progress = xp, percentage = 0.5, device = "Kobo_test", device_id = "DEVICE-A", timestamp = os.time() } end
+local function answer(body) body.api = 4; responses["PUT /tangthu/sync"] = { 200, body } end
+local function question()
+    for _, w in ipairs(shown) do if w.ok_callback then return w end end
+end
+local function sentPosition() return requests[1] and requests[1].body.progress and requests[1].body.progress[1] end
+local clock, real_time = 0, os.time
+os.time = function(t) if t then return real_time(t) end return real_time() + clock end
+
+-- Manual sync only: read, close, reopen, Sync sends it with its age.
+local rp, rui = openBook(XP(2, 1))
+rp.settings.auto_push, rp.settings.auto_pull = nil, nil
+for k in pairs(rp.queue) do rp.queue[k] = nil end
+-- (signed in like scenario 13)
+rp.settings.site, rp.settings.username, rp.settings.userkey = "https://sach.example", "ban-doc", "k"
+rp.settings.silent_jump = true
+reset()
+turn(rp, rui, XP(9, 4))
+rp:onCloseDocument()
+drainScheduled()
+check(#requests == 0 and rp.queue[D] and rp.queue[D].progress == XP(9, 4), "manual sync: closing keeps the position, sends nothing")
+clock = clock + 3600
+rp, rui = openBook(XP(9, 4))
+answer{ progress = { { timestamp = 1 } }, pull = own(XP(9, 4)) }
+rp:onTangThuSync()
+drainScheduled()
+local at = sentPosition()
+check(at and at.progress == XP(9, 4) and at.age == 3600 and at.read_at == nil, "position read before closing sent with its age")
+check(#events == 0 and rp.queue[D] == nil, "stays on the page, nothing left to send")
+
+-- The same from the library.
+turn(rp, rui, XP(9, 6))
+rp:onCloseDocument()
+drainScheduled()
+reset()
+answer{ progress = { { timestamp = 1 } } }
+local rlib = TangThu:new{ ui = { menu = { registerToMainMenu = function() end } } }
+rlib:onTangThuSync()
+drainScheduled()
+check(sentPosition() and sentPosition().progress == XP(9, 6) and not next(rlib.queue), "library sync sends it")
+check(toasts()[1] == "Reading position uploaded to Tàng Thư.", "library sync says so")
+
+-- Nothing read: nothing sent, and the newer web position is taken at once.
+reset()
+rp, rui = openBook(XP(9, 6))
+answer{ pull = web(XP(12, 1), os.time() - 60) }
+rp:onTangThuSync()
+drainScheduled()
+check(sentPosition() == nil and rui.rolling.xp == XP(12, 1) and not question(), "nothing read here: jumps without asking")
+
+-- Read here before the web went further: the server keeps the web's, ask.
+reset()
+turn(rp, rui, XP(12, 2))
+clock = clock + 600
+answer{ progress = { { timestamp = 1, stale = true } }, pull = web(XP(20, 1), os.time() - 60) }
+rp:onTangThuSync()
+drainScheduled()
+check(sentPosition().age == 600, "age of the older position")
+check(#events == 0 and question() and question().text:find("Chương web", 1, true), "both sides read: ask before jumping")
+question().ok_callback()
+check(rui.rolling.xp == XP(20, 1) and not next(rp.queue), "jump accepted")
+
+-- A page turned here just before Sync is newer, but the web position it
+-- replaces is still offered. Staying needs nothing more.
+reset()
+turn(rp, rui, XP(20, 2))
+local replaced = web(XP(30, 1), os.time() - 60)
+answer{ progress = { { timestamp = 1, replaced = replaced } }, pull = own(XP(20, 2)) }
+rp:onTangThuSync()
+drainScheduled()
+check(sentPosition().want_replaced == true, "asks the server what it replaces")
+check(#events == 0 and question(), "replaced position offered")
+reset()
+turn(rp, rui, XP(20, 3))
+rp:onTangThuSync()
+drainScheduled()
+check(not question(), "offered once")
+reset()
+turn(rp, rui, XP(20, 4))
+replaced.progress = XP(31, 1)
+rp:onTangThuSync()
+drainScheduled()
+answer{ progress = { { timestamp = 1 } } }
+requests = {}
+question().ok_callback()
+drainScheduled()
+check(rui.rolling.xp == XP(31, 1) and sentPosition() and sentPosition().progress == XP(31, 1),
+    "jumping to the replaced position makes it current again")
+
+-- Declined: an automatic sync does not jump there later, not even after reopening.
+reset()
+rp.settings.auto_pull = true
+turn(rp, rui, XP(31, 2))
+clock = clock + 600
+answer{ progress = { { timestamp = 1, stale = true } }, pull = web(XP(40, 1), os.time() - 60) }
+rp:onTangThuSync()
+drainScheduled()
+check(question(), "asked")
+rp:onResume()
+drainScheduled()
+rp:onCloseDocument()
+rp, rui = openBook(XP(31, 2))
+drainScheduled()
+check(#events == 0, "a declined position is not applied by itself")
+
+-- Auto fetch alone still works while a read position waits in the queue.
+reset()
+turn(rp, rui, XP(31, 5))
+rp:onSuspend()
+check(rp.queue[D] and #requests == 0, "locking saves the position without network")
+clock = clock + 600
+answer{ pull = web(XP(41, 1), os.time() - 60) }
+rp:onResume()
+drainScheduled()
+check(sentPosition() == nil and #events == 0 and question(), "newer web position offered, not jumped to")
+reset()
+answer{ pull = web(XP(42, 1), os.time() - 1200) }
+rp:pull(false)
+drainScheduled()
+check(#events == 0 and not question(), "web position older than the unsent one ignored")
+
+-- Locked with the book open: sent when the device wakes.
+rp.settings.auto_pull, rp.settings.auto_push = nil, true
+reset()
+turn(rp, rui, XP(32, 1))
+rp:onSuspend()
+drainScheduled()
+check(#requests == 0, "nothing sent while asleep")
+clock = clock + 120
+answer{ progress = { { timestamp = 1 } } }
+rp:onResume()
+rp:onNetworkConnected()
+drainScheduled()
+check(#requests == 1 and sentPosition().progress == XP(32, 1) and sentPosition().age == 120 and not requests[1].body.pull,
+    "sent once after waking")
+reset()
+rp:onSuspend()
+rp:onResume()
+drainScheduled()
+check(#requests == 0, "nothing new: waking makes no request")
+
+-- A redraw is not reading: the time of an unsent position is kept.
+turn(rp, rui, XP(32, 2))
+rp:onSuspend()
+local read_at = rp.queue[D].read_at
+clock = clock + 60
+rp:onPageUpdate(1)
+rp:onSuspend()
+check(rp.queue[D].read_at == read_at, "redraw keeps the reading time")
+rp:onResume()
+drainScheduled()
+
+-- An explicit upload always wins.
+reset()
+clock = clock + 3600
+rp:onTangThuPush()
+drainScheduled()
+check(sentPosition().age == 0 and sentPosition().want_replaced == nil, "explicit upload counts as read now")
+
+-- A chapter this file does not have.
+reset()
+rui.document.isXPointerInDocument = function(_, xp) return tonumber(xp:match("DocFragment%[(%d+)")) <= 100 end
+answer{ pull = web(XP(110, 1), os.time() - 5) }
+rp:onTangThuPull()
+drainScheduled()
+check(#events == 0 and rui.rolling.xp == XP(32, 2), "does not jump to a missing chapter")
+check(toasts()[1] and toasts()[1]:find("not in this file", 1, true), "says why")
+
+-- An older server: separate requests, no ages expected back.
+reset()
+responses["PUT /tangthu/sync"] = nil
+local legacy_pull = responses["GET /syncs/progress/" .. D]
+responses["GET /syncs/progress/" .. D] = { 200, own(XP(33, 1)) }
+turn(rp, rui, XP(33, 1))
+rp:onTangThuSync()
+drainScheduled()
+check(#events == 0 and not next(rp.queue), "older server still gets the position")
+responses["GET /syncs/progress/" .. D] = legacy_pull
+os.time = real_time
 
 if failures > 0 then
     print(failures .. " failure(s)")

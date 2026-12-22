@@ -242,7 +242,7 @@ function TangThu:signedIn()
     return self.settings.site ~= nil and self.settings.username ~= nil and self.settings.userkey ~= nil
 end
 
--- Sends by itself on book close.
+-- Sends by itself on book close, and what is waiting after waking or when -- Wi-Fi returns.
 function TangThu:active()
     return self:signedIn() and self.settings.auto_push == true
 end
@@ -384,6 +384,20 @@ end
 function TangThu:deviceName()
     local kosync = self.ui.kosync
     return kosync and kosync.settings and kosync.settings.kosync_hostname or Device.model
+end
+
+-- KOReader answers page 1 for a place this file does not have (a chapter
+-- added after it was downloaded), so ask before jumping.
+function TangThu:hasPosition(progress)
+    local doc = self.ui.document
+    if doc.info.has_pages then
+        local page = tonumber(progress)
+        if not page or page < 1 then return false end
+        return not doc.getPageCount or page <= doc:getPageCount()
+    end
+    if not doc.isXPointerInDocument then return true end
+    local ok, found = pcall(doc.isXPointerInDocument, doc, progress)
+    return not ok or found == true
 end
 
 function TangThu:goTo(progress)
@@ -533,6 +547,42 @@ function TangThu:positionItem(doc)
         device = self:deviceName(), device_id = self.device_id }
 end
 
+-- Keeps what was read here since the last upload in the queue, with the
+-- time it was read, whether or not anything syncs by itself. An upload the
+-- user asks for by name (force) counts as read now, so it always wins.
+function TangThu:rememberPosition(force)
+    if not self:signedIn() or not self.ui.document or not self.document_digest then return end
+    local item = self:positionItem(self.document_digest)
+    if not item then return end
+    local queued = self.queue[item.document]
+    if force then
+        item.read_at = os.time()
+    elseif queued then
+        if queued.progress == item.progress then return end
+    elseif item.progress == self.last_pushed then
+        return
+    end
+    item.read_at = item.read_at or (self.last_page_turn > 0 and self.last_page_turn) or os.time()
+    self.queue[item.document] = item
+    self:save()
+end
+
+-- The server orders positions by how long ago they were read: unlike a
+-- time, that is right even when the clock of the device is not. Positions
+-- queued by versions before 1.2.5 have no time.
+local function wirePosition(item, want_replaced)
+    return { document = item.document, progress = item.progress, percentage = item.percentage,
+        device = item.device, device_id = item.device_id,
+        age = item.read_at and math.max(0, os.time() - item.read_at) or nil,
+        want_replaced = want_replaced or nil }
+end
+
+-- The last position of the web or another device this book was shown.
+function TangThu:markSeen(key)
+    self.seen_position = key
+    if self.ui.doc_settings then self.ui.doc_settings:saveSetting("tangthu_seen_position", key) end
+end
+
 local function describe(body)
     local where = body.tangthu and body.tangthu.chapter
     if not where or where == "" then
@@ -541,31 +591,58 @@ local function describe(body)
     return T("%1 (from %2)", where, body.device or "?")
 end
 
-function TangThu:applyPosition(body, job)
+-- replaced: body is no longer the saved position, this device just replaced
+-- it with what was read here. Offer it once in case it was the wanted one.
+function TangThu:applyPosition(body, job, replaced)
     if not body.progress then
         if job.interactive then return "No saved position for this book yet." end
         return
     end
-    if body.device_id == self.device_id or body.progress == self:position() then return end
-    if not job.interactive and (self.queue[job.digest] or (body.timestamp or 0) <= job.last_page_turn) then return end
+    if body.device_id == self.device_id then return end
+    local unsent = job.queued
+    local key = tostring(body.progress) .. "@" .. tostring(body.timestamp)
+    local seen = self.seen_position == key
+    if body.progress == self:position() then
+        self:markSeen(key)
+        return
+    end
+    if replaced and seen then return end
+    if not job.interactive then
+        -- A position already offered is not brought up again by itself.
+        if seen then return end
+        local read_at = body.age and os.time() - body.age or body.timestamp or 0
+        if read_at <= (unsent and unsent.read_at or job.last_page_turn) then return end
+    end
+    self:markSeen(key)
+    if not self:hasPosition(body.progress) then
+        return T("Position not in this file: %1. Download the book again to get its latest chapters.", describe(body))
+    end
     local function jump()
         if not self:isCurrent(job) or shared.session ~= job.session then return end
         self:goTo(body.progress)
-        if job.queued and self.queue[job.digest] == job.queued then
+        if self.queue[job.digest] then
             self.queue[job.digest] = nil
             self:save()
         end
-        self.last_pushed = tostring(body.progress)
+        if replaced then
+            -- The server holds the page left behind: send this one.
+            self.last_page_turn = os.time()
+            self:sync{ push = true }
+        else
+            self.last_pushed = self:position()
+        end
         return true
     end
     local moved = self.page_revision ~= job.page_revision or self:position() ~= job.position
-    if not moved and (job.interactive or self.settings.silent_jump) then
+    if not moved and not unsent and not seen and (job.interactive or self.settings.silent_jump) then
         jump()
         return "Synced: " .. describe(body)
     else
         UIManager:show(ConfirmBox:new{
-            text = "A newer reading position is available. Jump there?\n" .. describe(body),
+            text = (unsent and "You also read this book elsewhere. Jump there?\n"
+                or "A newer reading position is available. Jump there?\n") .. describe(body),
             ok_text = "Jump",
+            cancel_text = "Stay here",
             ok_callback = function()
                 if jump() then toast("Synced: " .. describe(body)) end
             end,
@@ -827,11 +904,15 @@ function TangThu:handleSync(job, payload, highlights, result)
         return
     end
     if result.legacy then shared.legacy = true end
-    local failure, notices, sent_position = nil, {}, false
+    local failure, notices, sent_position, stale_position = nil, {}, false, false
+    local replaced
     for i, answer in ipairs(result.progress or {}) do
-        local item = payload.progress[i]
+        local item = job.positions[i]
         local err = answer.error
-        if item and not err then sent_position = true end
+        if item and not err then
+            if answer.replaced and current and item.document == job.digest then replaced = answer.replaced end
+            if answer.stale then stale_position = true else sent_position = true end
+        end
         if item and self.queue[item.document] == item then
             if not err or err.status == 400 or err.status == 404 then
                 self.queue[item.document] = nil
@@ -840,10 +921,14 @@ function TangThu:handleSync(job, payload, highlights, result)
         end
         failure = failure or err
     end
-    if sent_position and not job.pull then notices[#notices + 1] = "Reading position uploaded to Tàng Thư." end
+    if sent_position and not (job.pull and job.digest) then
+        notices[#notices + 1] = "Reading position uploaded to Tàng Thư."
+    elseif stale_position and interactive and not (job.pull and job.digest) then
+        notices[#notices + 1] = "Tàng Thư already has a newer reading position."
+    end
     if payload.progress then self:save() end
     if current and job.pull and result.pull and not result.pull.error then
-        notices[#notices + 1] = self:applyPosition(result.pull, job)
+        notices[#notices + 1] = self:applyPosition(replaced or result.pull, job, replaced ~= nil)
     end
     if result.annotations then
         if result.legacy and result.annotations.error and result.annotations.error.status == 404
@@ -885,13 +970,7 @@ function TangThu:sync(options)
         session = shared.session, interactive = options.interactive, pull = options.pull,
         stats_updated = options.stats_updated,
     }
-    if options.push and position and (options.force_push or position ~= self.last_pushed) then
-        local item = self:positionItem(digest)
-        if item then
-            self.queue[digest] = item
-            self:save()
-        end
-    end
+    if position then self:rememberPosition(options.push and options.force_push) end
     if shared.sleeping or self.suspended then return end
     local closed_annotations
     if options.closing then
@@ -924,7 +1003,12 @@ function TangThu:sync(options)
         local payload = {}
         if options.push then
             local positions = {}
-            for _, item in pairs(self.queue) do positions[#positions + 1] = item end
+            job.positions = {}
+            for _, item in pairs(self.queue) do
+                job.positions[#job.positions + 1] = item
+                positions[#positions + 1] = wirePosition(item,
+                    options.interactive and options.pull and item.document == digest)
+            end
             if #positions > 0 then payload.progress = positions end
         end
         if options.pull then
@@ -991,7 +1075,8 @@ end
 
 function TangThu:syncAll()
     if self.ui.document then
-        if self:autoPull() and self:connected() then self:sync{ pull = true } end
+        local push, pull = self:active() and next(self.queue) ~= nil, self:autoPull()
+        if (push or pull) and self:connected() then self:sync{ push = push, pull = pull } end
     elseif self:active() and self:connected() then
         self:sync{ push = true, stats = true }
     end
@@ -1007,9 +1092,11 @@ function TangThu:onReaderReady()
     self.document_session = {}
     local last_turn = self.ui.doc_settings and self.ui.doc_settings:readSetting("tangthu_last_page_turn")
     self.last_page_turn = tonumber(last_turn) or 0
+    -- What was read before and not sent is in the queue.
     self.last_pushed = self:position()
     self.before_jump = nil
-    if self:autoPull() then UIManager:scheduleIn(1, self.open_task) end
+    self.seen_position = self.ui.doc_settings and self.ui.doc_settings:readSetting("tangthu_seen_position")
+    if self:autoPull() or (self:active() and next(self.queue)) then UIManager:scheduleIn(1, self.open_task) end
     if not self:signedIn() and not self.settings.opds_checked and self:connected() then
         self.settings.opds_checked = true
         self:save()
@@ -1036,6 +1123,7 @@ end
 function TangThu:onCloseDocument()
     UIManager:unschedule(self.open_task)
     self:rememberBook()
+    self:rememberPosition()
     if self:active() then
         self:sync{ push = true, stats = true, closing = true }
     end
@@ -1047,6 +1135,8 @@ function TangThu:onCloseDocument()
 end
 
 function TangThu:onSuspend()
+    -- Only saved here, never sent: the radio goes off with the screen.
+    self:rememberPosition()
     shared.sleeping = true
     self.suspended = true
     UIManager:unschedule(self.open_task)
@@ -1055,14 +1145,14 @@ end
 function TangThu:onResume()
     shared.sleeping = false
     self.suspended = false
-    if self:autoPull() or (not self.ui.document and self:active()) then
+    if self:autoPull() or self:active() then
         UIManager:unschedule(self.open_task)
         UIManager:scheduleIn(2, self.open_task)
     end
 end
 
 function TangThu:onNetworkConnected()
-    if self:autoPull() or (not self.ui.document and self:active()) then
+    if self:autoPull() or self:active() then
         UIManager:unschedule(self.open_task)
         UIManager:scheduleIn(1, self.open_task)
     end
@@ -1364,8 +1454,8 @@ function TangThu:menu()
             end,
         },
         {
-            text = "Auto-upload on book close",
-            help_text = "Off (default): uploads only when you select \"Sync now\". When enabled, uploads position and highlights in the background when closing a book.",
+            text = "Auto-upload on book close and wake",
+            help_text = "Off (default): uploads only when you select \"Sync now\". When enabled, uploads position and highlights in the background when closing a book. A position read before the device slept is sent after it wakes.",
             checked_func = function() return self.settings.auto_push == true end,
             callback = function()
                 self.settings.auto_push = not self.settings.auto_push or nil
