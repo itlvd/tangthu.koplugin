@@ -2,6 +2,13 @@
 
 Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
 
+## v1.2.7
+
+- Fetch no longer uploads edits. Sync transfers changed highlights in bounded pages. Stale deletions and simultaneous note edits stay pending for review.
+- Remember offline highlights and notes across close, sleep and sign-out. Reconnecting to the same account restores pending work.
+- Restore reading positions on a new copy on the same device, defer unsafe jumps and avoid automatic confirmation dialogs.
+- Reduce repeated Wi-Fi requests, skip unchanged statistics downloads and yield between groups of annotation updates. Install the updated API first.
+
 ## v1.2.6
 
 - Highlights stay on the device when the book was edited and republished after you downloaded it, and land on the right text on both sides (needs the updated Tàng Thư server).
