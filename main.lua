@@ -25,7 +25,8 @@ adds what the built-in plugin lacks for Tàng Thư:
 While this plugin is signed in, the built-in Progress sync is switched off
 *in memory only* when it points at the same Tàng Thư server (or is not set
 up), so both never fight over the position. Its settings are never touched:
-removing this plugin brings it back exactly as it was.
+removing this plugin brings it back exactly as it was. When it synced by
+itself, this plugin does too (auto-fetch and auto-upload are switched on).
 ]]
 
 local ConfirmBox = require("ui/widget/confirmbox")
@@ -306,6 +307,17 @@ function TangThu:takeOverKOSync()
     local kosync = self.ui.kosync
     if not self.ui.document or not kosync or kosync._tangthu or not self:replacesKOSync() then return end
     kosync._tangthu = true
+    -- Whoever synced by itself with Tàng Thư keeps that. Only once: turning
+    -- it off in this plugin's menu is final.
+    local s, own = kosync.settings, self.settings
+    if s.auto_sync and s.username and s.userkey and not own.kosync_auto_kept
+        and own.auto_push == nil and own.auto_pull == nil then
+        own.kosync_auto_kept = true
+        own.auto_push = true
+        -- 3 = the built-in plugin was told never to jump.
+        if s.sync_forward ~= 3 or s.sync_backward ~= 3 then own.auto_pull = true end
+        self:save()
+    end
     -- Instance fields only: the plugin's class and its saved settings stay
     -- untouched, so nothing remains once this plugin is removed.
     for _, handler in ipairs{ "onCloseDocument", "onPageUpdate", "onResume", "onSuspend",
@@ -591,9 +603,22 @@ local function describe(body)
     return T("%1 (from %2)", where, body.device or "?")
 end
 
+local function notInFile(body)
+    return T("Position not in this file: %1. Download the book again to get its latest chapters.", describe(body))
+end
+
 -- replaced: body is no longer the saved position, this device just replaced
 -- it with what was read here. Offer it once in case it was the wanted one.
 function TangThu:applyPosition(body, job, replaced)
+    local missing = type(body.missing) == "table" and body.missing
+    if missing then
+        -- The newest position is in a chapter this file does not have.
+        local key = "missing@" .. tostring(missing.timestamp)
+        if job.interactive or self.seen_position ~= key then
+            self:markSeen(key)
+            return notInFile(missing)
+        end
+    end
     if not body.progress then
         if job.interactive then return "No saved position for this book yet." end
         return
@@ -615,7 +640,7 @@ function TangThu:applyPosition(body, job, replaced)
     end
     self:markSeen(key)
     if not self:hasPosition(body.progress) then
-        return T("Position not in this file: %1. Download the book again to get its latest chapters.", describe(body))
+        return notInFile(body)
     end
     local function jump()
         if not self:isCurrent(job) or shared.session ~= job.session then return end
@@ -675,6 +700,8 @@ end
 
 local function highlightKey(a) return a.pos0 .. "|" .. a.pos1 end
 local function noteOf(v) return v ~= nil and v ~= "" and v or nil end
+-- The highlight styles of KOReader.
+local drawers = { lighten = true, underscore = true, strikeout = true, invert = true }
 local function squash(s) return (tostring(s or ""):gsub("%s+", "")) end
 
 -- Adds a highlight made on the website. It is skipped when the file does
@@ -698,7 +725,7 @@ function TangThu:addHighlight(r)
     end
     local item = {
         page = r.pos0, pos0 = r.pos0, pos1 = r.pos1, text = r.text, note = note, datetime = datetime,
-        drawer = noteOf(r.drawer) or "lighten", color = noteOf(r.color) or "yellow",
+        drawer = drawers[r.drawer] and r.drawer or "lighten", color = noteOf(r.color) or "yellow",
     }
     if self.ui.toc and self.ui.toc.getTocTitleByPage then
         local ok, chapter = pcall(self.ui.toc.getTocTitleByPage, self.ui.toc, r.pos0)
@@ -714,12 +741,14 @@ function TangThu:addHighlight(r)
     return true
 end
 
--- Applies a note or color changed on the website.
-function TangThu:updateHighlight(a, r)
+-- Applies a note, color or style (drawer) changed on the website or another
+-- device.
+function TangThu:updateHighlight(a, r, drawer)
     local note, color = noteOf(r.note), noteOf(r.color) or a.color
-    if a.note == note and a.color == color then return false end
+    drawer = drawer or a.drawer
+    if a.note == note and a.color == color and a.drawer == drawer then return false end
     local had_note = a.note ~= nil
-    a.note, a.color = note, color
+    a.note, a.color, a.drawer = note, color, drawer
     local ev = { a, index_modified = self.ui.annotation:getItemIndex(a) }
     if had_note ~= (note ~= nil) then
         ev.nb_highlights_added, ev.nb_notes_added = note and -1 or 1, note and 1 or -1
@@ -757,7 +786,9 @@ function TangThu:collectHighlights(apply, doc, list)
         by_key[key] = a
         local id = id_of[key]
         local b = id and base[id]
+        -- b.d is missing in what versions before 1.2.6 stored.
         local changed = b == nil or b.n ~= (a.note or "") or b.c ~= (a.color or "")
+            or (b.d ~= nil and b.d ~= a.drawer)
         changes = changes or changed
         sent_changed[key] = changed
         table.insert(sent, { id = id, pos0 = a.pos0, pos1 = a.pos1, text = a.text or "", note = a.note or "",
@@ -784,7 +815,8 @@ function TangThu:applyHighlights(body, sent, snapshot, apply)
         for _, a in ipairs(self:highlights() or {}) do current[highlightKey(a)] = a end
         for _, a in ipairs(sent.annotations) do
             local live = current[highlightKey(a)]
-            if not live or (live.note or "") ~= a.note or (live.color or "") ~= a.color then apply = false; break end
+            if not live or (live.note or "") ~= a.note or (live.color or "") ~= a.color
+                or live.drawer ~= a.drawer then apply = false; break end
         end
         if apply then
             for key in pairs(current) do
@@ -803,11 +835,22 @@ function TangThu:applyHighlights(body, sent, snapshot, apply)
     for _, r in ipairs(body.annotations) do
         if type(r) == "table" and type(r.id) == "string" and type(r.pos0) == "string" and type(r.pos1) == "string" then
             local key = highlightKey(r)
+            local b = base[r.id]
+            -- The same highlight, wherever the server places it: the book may
+            -- have been republished since this file was downloaded.
+            if b and by_key[b.k] then key = b.k end
             answered[key] = true
             local a = by_key[key]
+            local drawer = drawers[r.drawer] and r.drawer or nil
             if a and apply then
-                redraw = self:updateHighlight(a, r) or redraw
-                new_base[r.id] = { k = key, n = a.note or "", c = a.color or "" }
+                -- Another style is taken only when it changed on the server.
+                -- One changed here before styles were synced (no b.d) is
+                -- sent next time.
+                local legacy = b and b.d == nil and not sent_changed[key]
+                local theirs = b and b.d and not sent_changed[key] and drawer ~= b.s and drawer or nil
+                redraw = self:updateHighlight(a, r, theirs) or redraw
+                new_base[r.id] = { k = key, n = a.note or "", c = a.color or "",
+                    d = legacy and drawer or a.drawer, s = drawer }
             elseif a then
                 -- Not applied: what was sent is on the server now, but a
                 -- website change to an unchanged one stays pending.
@@ -815,10 +858,11 @@ function TangThu:applyHighlights(body, sent, snapshot, apply)
                 if id == r.id and not sent_changed[key] then
                     new_base[r.id] = base[id]
                 else
-                    new_base[r.id] = { k = key, n = a.note or "", c = a.color or "" }
+                    new_base[r.id] = { k = key, n = a.note or "", c = a.color or "", d = a.drawer, s = drawer }
                 end
             elseif apply and self:addHighlight(r) then
-                new_base[r.id] = { k = key, n = r.note or "", c = noteOf(r.color) or "yellow" }
+                new_base[r.id] = { k = key, n = r.note or "", c = noteOf(r.color) or "yellow",
+                    d = drawer or "lighten", s = drawer }
                 redraw = true
             end
         end
@@ -1449,7 +1493,7 @@ function TangThu:menu()
             help_text = "Off (default): syncs only when you select \"Sync now\". When enabled, fetches data in the background once Wi-Fi is connected.",
             checked_func = function() return self.settings.auto_pull == true end,
             callback = function()
-                self.settings.auto_pull = not self.settings.auto_pull or nil
+                self.settings.auto_pull = not self.settings.auto_pull
                 self:save()
             end,
         },
@@ -1458,7 +1502,7 @@ function TangThu:menu()
             help_text = "Off (default): uploads only when you select \"Sync now\". When enabled, uploads position and highlights in the background when closing a book. A position read before the device slept is sent after it wakes.",
             checked_func = function() return self.settings.auto_push == true end,
             callback = function()
-                self.settings.auto_push = not self.settings.auto_push or nil
+                self.settings.auto_push = not self.settings.auto_push
                 self:save()
             end,
         },

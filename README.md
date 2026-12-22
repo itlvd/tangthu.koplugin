@@ -5,9 +5,9 @@ Syncs reading position, highlights, notes, and reading statistics between [KORea
 - **Zero setup** if KOReader already has the HTTPS Tàng Thư OPDS catalog: the plugin signs in automatically using that account.
 - **Manual sync by default**: **Sync Tàng Thư** and the **Tàng Thư** menu are pinned at the top of the Tools tab (one tap to sync immediately), or assign a quick sync gesture (double tap / hold a corner) under **Settings › Taps and gestures › Tàng Thư sync gesture** or **Tàng Thư › Quick sync gesture**. Network requests run in the background with a brief non-modal message in the center of the screen. You can separately enable auto-fetch on book open / wake / Wi-Fi reconnect and auto-upload on book close and after waking. Page turns and suspend never make network requests. Positions read offline or not synced yet are kept, with the time you read them, until the next sync.
 - Every jump reports where the position came from (chapter, web, or device) and can be undone. The latest reading wins, wherever it happened. If you read both here and elsewhere since the last sync, or turned pages while waiting for a result, the plugin asks before jumping. If the synced chapter is not in the file on this device, it stays on the page and suggests downloading the book again.
-- Two-way sync for highlights and notes with the website (KOReader 2024.04 or newer, reflowable books downloaded from Tàng Thư).
+- Two-way sync for highlights (color and style) and notes with the website (KOReader 2024.04 or newer, reflowable books downloaded from Tàng Thư).
 - **Reading statistics** right on your e-reader and on the web, including **sleep screen** support (see below).
-- While signed in, the built-in "Progress sync" is disabled *in memory only* when it points to the same Tàng Thư server. Removing the plugin restores Progress sync as before.
+- While signed in, the built-in "Progress sync" is disabled *in memory only* when it points to the same Tàng Thư server. If it was syncing automatically, the plugin switches on its own auto-fetch and auto-upload. Removing the plugin restores Progress sync as before.
 
 ## Installation
 

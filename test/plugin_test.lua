@@ -213,6 +213,29 @@ check(getmetatable(ui.kosync) == nil, "only instance fields are replaced")
 local _, ui2 = newReader({ username = "x", userkey = "y", custom_server = "https://sync.koreader.rocks" })
 check(ui2.kosync._tangthu == nil and ui2.kosync.onPageUpdate ~= nil, "other kosync server left alone")
 
+-- 4a. Built-in sync that ran by itself keeps doing so, until turned off here.
+check(p.settings.auto_push == nil and p.settings.auto_pull == nil, "built-in sync was manual: stays manual")
+local ps = p.settings -- shared by every instance
+local function handover(extra, keep)
+    if not keep then ps.auto_push, ps.auto_pull, ps.kosync_auto_kept = nil, nil, nil end
+    local s = { username = "ban-doc", userkey = "k", custom_server = "https://sach.example/kosync", auto_sync = true }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    newReader(s)
+end
+handover()
+check(ps.auto_push == true and ps.auto_pull == true, "automatic sync kept")
+ps.auto_push, ps.auto_pull = nil, nil
+handover(nil, true)
+check(ps.auto_push == nil and ps.auto_pull == nil, "automatic sync switched on only once")
+ps.kosync_auto_kept, ps.auto_push = nil, false
+handover(nil, true)
+check(ps.auto_push == false and ps.auto_pull == nil, "turned off here before: stays off")
+handover{ sync_forward = 3, sync_backward = 3 }
+check(ps.auto_push == true and ps.auto_pull == nil, "never jumping is kept too")
+handover{ custom_server = "https://sync.koreader.rocks" }
+check(ps.auto_push == nil, "automatic sync with another server changes nothing")
+ps.auto_push, ps.auto_pull, ps.kosync_auto_kept = nil, nil, nil
+
 -- 4b. By default nothing syncs by itself (manual sync, never blocks the UI).
 reset()
 responses["PUT /syncs/progress"] = { 200, { document = "x", timestamp = 1 } }
@@ -504,6 +527,48 @@ texts[P .. "30"] = "không khớp"
 hp:pull(false)
 drainScheduled()
 check(findHL(P .. "30") == nil and hp.highlight_base[D]["web-3"] == nil, "mismatching text skipped")
+
+-- 16b. Styles, the device's own place, and long notes.
+do
+    local long = ("ă"):rep(6000)
+    local h = findHL(P .. "10")
+    local function sync(list)
+        reset()
+        responses["PUT /tangthu/annotations"] = { 200, { annotations = list } }
+        hp:pull(false)
+        drainScheduled()
+        for _, a in ipairs(requests[#requests].body.annotations) do if a.pos0 == P .. "10" then return a end end
+    end
+    local function web1(drawer, note, color)
+        return { { id = "web-1", pos0 = P .. "10", pos1 = P .. "13", text = "chữ", note = note or "", color = color or "red",
+            drawer = drawer } }
+    end
+    -- State of a version before 1.2.6: the local style is kept, then sent.
+    hp.highlight_base[D]["web-1"] = { k = h.pos0 .. "|" .. h.pos1, n = h.note or "", c = h.color }
+    h.drawer = "underscore"
+    check(not sync(web1("lighten", h.note)).changed and h.drawer == "underscore", "style from before the update kept")
+    local a = sync(web1("underscore", h.note))
+    check(a.changed == true and a.drawer == "underscore", "and sent next time")
+    check(not sync(web1("underscore", h.note)).changed, "style sent once")
+    sync(web1("invert", h.note))
+    check(h.drawer == "invert", "style changed elsewhere applied")
+    h.drawer = "strikeout"
+    check(sync(web1("strikeout", h.note)).changed == true and h.drawer == "strikeout", "style change sent")
+    -- A server that does not store styles never undoes one.
+    h.drawer = "underscore"
+    sync(web1("lighten", h.note))
+    check(not sync(web1("lighten", h.note)).changed and h.drawer == "underscore", "older server does not undo a style")
+    sync(web1("bogus", h.note))
+    check(h.drawer == "underscore", "unknown style ignored")
+    h.color, h.note = "orange", long
+    check(sync(web1("underscore", long, "orange")).changed == true, "color and note sent")
+    sync(web1("underscore", long, "orange"))
+    check(h.color == "orange" and h.note == long, "color and long note stay")
+    -- The server places it elsewhere: still the same highlight.
+    local count = #hui.annotation.annotations
+    sync{ { id = "web-1", pos0 = P .. "50", pos1 = P .. "53", text = "chữ", note = long, color = "orange", drawer = "underscore" } }
+    check(findHL(P .. "10") == h and #hui.annotation.annotations == count, "highlight kept where the device has it")
+end
 
 -- 17. Turned off, or a server without highlight sync: nothing is sent.
 reset()
@@ -959,6 +1024,14 @@ rp:onTangThuPull()
 drainScheduled()
 check(#events == 0 and rui.rolling.xp == XP(32, 2), "does not jump to a missing chapter")
 check(toasts()[1] and toasts()[1]:find("not in this file", 1, true), "says why")
+
+-- The server knows that already.
+reset()
+answer{ pull = { missing = web(nil, os.time() - 4) } }
+rp:onTangThuPull()
+drainScheduled()
+check(#events == 0 and toasts()[1] and toasts()[1]:find("not in this file", 1, true)
+    and toasts()[1]:find("Chương web", 1, true), "missing chapter named by the server")
 
 -- An older server: separate requests, no ages expected back.
 reset()

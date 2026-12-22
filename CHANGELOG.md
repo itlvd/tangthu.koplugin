@@ -2,6 +2,14 @@
 
 Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
 
+## v1.2.6
+
+- Highlights stay on the device when the book was edited and republished after you downloaded it, and land on the right text on both sides (needs the updated Tàng Thư server).
+- Notes longer than 5,000 characters are no longer cut on the device. The website still shows the first 5,000.
+- Sync the highlight style (lighten, underline, strikethrough, invert), and keep colors the website lacks, such as orange, on highlights made there.
+- If the built-in Progress sync was syncing automatically with Tàng Thư, auto-fetch and auto-upload are now switched on when this plugin takes over. You can turn them off in the Tàng Thư menu.
+- Say so when the latest position is in a chapter your download does not have, also when the server already knows it.
+
 ## v1.2.5
 
 - Keep every reading position that was not uploaded yet, also with manual sync: read, close the book, then sync later from the book or the library and it is sent. Before, only pages turned since opening the book counted.
