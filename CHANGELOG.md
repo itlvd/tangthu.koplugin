@@ -2,6 +2,15 @@
 
 Mỗi bản phát hành có một mục `## v<phiên bản>`; GitHub Actions dùng mục đó làm ghi chú release.
 
+## v1.2.8
+
+- The plugin now appears as KeepaPage in KOReader. It still recognizes existing Tàng Thư OPDS catalogs. Keep the folder name `tangthu.koplugin` when updating.
+- Sync uses the time you read, including offline reading and deliberate jumps back. If the reading order is unclear, choose **Keep this device**, **Use other device** or **Decide later**. Open the book and tap **Sync KeepaPage** to return to a pending choice.
+- Independent changes to notes, colors and highlight styles merge automatically. Compare conflicting notes and review deletions before replacing either copy. Your choice is checked against the latest version.
+- Optionally upload after 10 seconds without a page turn or annotation edit. This is off by default and uses an existing network connection. Sleep and close cancel the timer.
+
+The new conflict controls require an updated server. To install manually, extract `tangthu.koplugin.zip` into `koreader/plugins/` and restart KOReader.
+
 ## v1.2.7
 
 - Fetch no longer uploads edits. Sync transfers changed highlights in bounded pages. Stale deletions and simultaneous note edits stay pending for review.

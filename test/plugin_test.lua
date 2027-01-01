@@ -45,6 +45,8 @@ stub("tangthu_net", {
 
 local Widget = { new = function(_, o) return o end }
 stub("ui/widget/confirmbox", Widget)
+stub("ui/widget/buttondialog", Widget)
+stub("ui/widget/textviewer", Widget)
 stub("ui/widget/infomessage", Widget)
 stub("ui/widget/multiinputdialog", { new = function(_, o)
     o.onShowKeyboard = function() end
@@ -432,14 +434,16 @@ check(requests[1] and requests[1].url == "https://sach.example/kosync/users/auth
 check(p3:signedIn() and p3.settings.username == "ban-doc", "signed in from legacy Tàng Thư OPDS catalog")
 
 -- 11b. OPDS auto-detect supports both keepapage.com and read.io.vn hosts, plus KeepaPage and Tang Thu titles.
-for _, tc in ipairs({
-    { name = "keepapage.com host", server = { title = "My Books", url = "https://keepapage.com/opds", username = "reader-kp", password = "ab3def7hjk" }, expect_url = "https://keepapage.com/kosync/users/auth" },
-    { name = "read.io.vn legacy host", server = { title = "Old Catalog", url = "https://read.io.vn/opds/", username = "reader-old", password = "ab3def7hjk" }, expect_url = "https://read.io.vn/kosync/users/auth" },
-    { name = "KeepaPage custom title", server = { title = "KeepaPage", url = "https://mirror.example/opds", username = "reader-custom", password = "ab3def7hjk" }, expect_url = "https://mirror.example/kosync/users/auth" },
-    { name = "Tang Thu legacy title", server = { title = "tang thu", url = "https://legacy.example/opds", username = "reader-tt", password = "ab3def7hjk" }, expect_url = "https://legacy.example/kosync/users/auth" },
+for i, tc in ipairs({
+    { name = "keepapage.com host", server = { title = "My Books", url = "https://keepapage.com/opds" }, expect_url = "https://keepapage.com/kosync/users/auth" },
+    { name = "read.io.vn legacy host", server = { title = "Old Catalog", url = "https://read.io.vn/opds/" }, expect_url = "https://read.io.vn/kosync/users/auth" },
+    { name = "KeepaPage custom title", server = { title = "KeepaPage", url = "https://mirror.example/opds" }, expect_url = "https://mirror.example/kosync/users/auth" },
+    { name = "Tang Thu legacy title", server = { title = "tang thu", url = "https://legacy.example/opds" }, expect_url = "https://legacy.example/kosync/users/auth" },
 }) do
     p3:signOut()
     p3.settings.opds_checked = nil
+    -- Only the host and title are under test. Use distinct mock accounts.
+    tc.server.username, tc.server.password = "reader-" .. i, tc.name
     stored["/settings/opds.lua"] = { servers = { tc.server } }
     reset()
     local px = newReader(nil)
@@ -1080,6 +1084,67 @@ drainScheduled()
 check(#events == 0 and toasts()[1] and toasts()[1]:find("not in this file", 1, true)
     and toasts()[1]:find("Chương web", 1, true), "missing chapter named by the server")
 
+-- Versioned positions: defer, resume, resolve, and recheck remote choices.
+do
+    reset()
+    rp.settings.auto_push, rp.settings.auto_pull, rp.settings.sync_stats = false, false, false
+    turn(rp, rui, XP(33, 2))
+    local remote = web(XP(34, 1), os.time())
+    remote.version = 9
+    answer{progress={{conflict=true,version=9}},pull=remote}
+    rp:onTangThuSync()
+    drainScheduled()
+    check(sentPosition().base_version == 0 and rp.choice and rp.queue[D].blocked, "checked position asks before writing")
+    rp.choice.buttons[3][1].callback()
+    rp:onCloseDocument()
+    drainScheduled()
+    rp, rui = openBook(XP(33, 2))
+    reset()
+    answer{pull=remote}
+    rp:onTangThuSync()
+    drainScheduled()
+    check(not sentPosition() and rp.choice and rp.queue[D].blocked, "later survives reopen and is not resubmitted")
+    reset()
+    answer{progress={{version=10}},pull=own(XP(33,2))}
+    rp.choice.buttons[1][1].callback()
+    drainScheduled()
+    check(sentPosition().base_version == 9 and sentPosition().resolve and not rp.queue[D] and rp.versions[D] == 10,
+        "keep local sends an explicit choice against the displayed version")
+    reset()
+    turn(rp, rui, XP(33, 3))
+    remote.version = 11
+    answer{progress={{stale=true,version=11}},pull=remote}
+    rp:onTangThuSync()
+    drainScheduled()
+    check(sentPosition().base_version == 10 and rp.choice and rp.queue[D], "manual stale reply retains both choices")
+    reset()
+    remote.version = 12
+    answer{pull=remote}
+    rp.choice.buttons[2][1].callback()
+    drainScheduled()
+    check(rp.choice and rp.queue[D] and rui.rolling.xp == XP(33,3), "new remote version asks again")
+    rp.choice.buttons[2][1].callback()
+    drainScheduled()
+    check(not rp.choice and not rp.queue[D] and rui.rolling.xp == XP(34,1) and rp.versions[D]==12,
+        "remote choice jumps once, without publishing the local copy")
+    reset()
+    rp.settings.idle_upload = true
+    turn(rp,rui,XP(35,1))
+    turn(rp,rui,XP(35,2))
+    check(#scheduled == 1 and #requests == 0, "idle upload coalesces page turns")
+    answer{progress={{version=13}}}
+    drainScheduled()
+    check(#requests==1 and sentPosition().progress==XP(35,2), "one idle request after reading")
+    reset()
+    turn(rp,rui,XP(35,3))
+    rp:onSuspend()
+    drainScheduled()
+    check(#requests==0 and rp.queue[D], "sleep cancels idle upload and keeps last change")
+    rp.settings.idle_upload = false
+    rp:onResume()
+    rp.queue[D] = nil
+end
+
 -- An older server: separate requests, no ages expected back.
 reset()
 responses["PUT /tangthu/sync"] = nil
@@ -1150,7 +1215,59 @@ do
     drainScheduled()
     check(a.note == "mine" and p.outbox[D], "conflict retains both copies")
     reset()
-    a.note = "web edit"
+    check(p.choice and p.choice.title:find("theirs",1,true), "compare both notes")
+    p.choice.buttons[3][1].callback()
+    reply({row("theirs",3)})
+    p:onTangThuSync()
+    drainScheduled()
+    check(#req().annotations==0 and p.choice and p.outbox[D], "a deferred note is not posted again")
+    local Delta = require("tangthu_delta")
+    p.outbox.other = { edits = { k = { note="another book", text="x", pos0="a", pos1="b" } }, deleted={} }
+    local plan = Delta.plan(p, D, true, false, {}, {})
+    check(plan and plan.document=="other", "a deferred note does not block another book")
+    p.outbox.other = nil
+    reset()
+    reply({row("mine",4)})
+    p.choice.buttons[1][1].callback()
+    drainScheduled()
+    check(req().annotations[1].resolve_version==3 and req().annotations[1].previous.note=="theirs"
+        and not p.outbox[D], "explicit local note chosen with version")
+    reset()
+    a.note="local again"
+    reply({row("web edit",5)}, {}, {"x"})
+    p:onTangThuSync()
+    drainScheduled()
+    reset()
+    reply({row("web edit",5)})
+    p.choice.buttons[2][1].callback()
+    drainScheduled()
+    check(not p.outbox[D] and a.note=="web edit", "remote choice applies only after checking")
+    reset()
+    a.note = string.rep("long note ", 20) .. "restore after delete"
+    answer{annotation_delta={annotations={}, removed={"x"}, removed_versions={x=6}, conflicts={"x"}}}
+    p:onTangThuSync()
+    drainScheduled()
+    check(p.choice and p.outbox[D] and p.choice.title:find("Deleted",1,true), "edit versus server delete")
+    reset()
+    reply({row(a.note,7)})
+    p.choice.buttons[1][1].callback()
+    check(shown[#shown].text:find("restore after delete",1,true), "read full notes before choosing")
+    p.choice.buttons[2][1].callback()
+    drainScheduled()
+    check(req().annotations[1].resolve_version==6 and not p.outbox[D], "restore only the displayed deletion")
+    reset()
+    view.annotation.annotations = {}
+    reply({row("another edit",8)}, {}, {"x"})
+    p:onTangThuSync()
+    drainScheduled()
+    check(p.choice and req().delete.x==7 and p.outbox[D], "local delete versus remote edit")
+    reset()
+    reply({row("another edit",8)})
+    p.choice.buttons[2][1].callback()
+    drainScheduled()
+    a = view.annotation.annotations[1]
+    check(a and a.note=="another edit" and not p.outbox[D], "restore the remote highlight after rechecking")
+    reset()
     reply()
     p:onTangThuPull()
     drainScheduled()
