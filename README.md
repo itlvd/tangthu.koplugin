@@ -1,13 +1,13 @@
-# Tàng Thư – KOReader Plugin
+# KeepaPage – KOReader Plugin
 
-Syncs reading position, highlights, notes, and reading statistics between [KOReader](https://koreader.rocks), the Tàng Thư web reader, and your other devices.
+Syncs reading position, highlights, notes, and reading statistics between [KOReader](https://koreader.rocks), the KeepaPage web reader, and your other devices.
 
-- **Zero setup** if KOReader already has the HTTPS Tàng Thư OPDS catalog: the plugin signs in automatically using that account.
-- **Manual sync by default**: **Sync Tàng Thư** and the **Tàng Thư** menu are pinned at the top of the Tools tab (one tap to sync immediately), or assign a quick sync gesture (double tap / hold a corner) under **Settings › Taps and gestures › Tàng Thư sync gesture** or **Tàng Thư › Quick sync gesture**. Network requests run in the background. Manual sync shows a non-modal message. You can separately enable auto-fetch on book open / wake / Wi-Fi reconnect and auto-upload on book close and after waking. Page turns and suspend never make network requests. Positions read offline or not synced yet are kept, with the time you read them, until the next sync.
+- **Zero setup** if KOReader already has the HTTPS KeepaPage OPDS catalog: the plugin signs in automatically using that account.
+- **Manual sync by default**: **Sync KeepaPage** and the **KeepaPage** menu are pinned at the top of the Tools tab (one tap to sync immediately), or assign a quick sync gesture (double tap / hold a corner) under **Settings › Taps and gestures › KeepaPage sync gesture** or **KeepaPage › Quick sync gesture**. Network requests run in the background. Manual sync shows a non-modal message. You can separately enable auto-fetch on book open / wake / Wi-Fi reconnect and auto-upload on book close and after waking. Page turns and suspend never make network requests. Positions read offline or not synced yet are kept, with the time you read them, until the next sync.
 - Every jump reports where the position came from (chapter, web, or device) and can be undone. The latest reading wins, wherever it happened. During a manual sync, if you read both here and elsewhere since the last sync, or turned pages while waiting for a result, the plugin asks before jumping. Automatic sync defers a jump if you moved while waiting. If the synced chapter is not in the file on this device, it stays on the page and suggests downloading the book again.
-- Two-way sync for highlights (color and style) and notes with the website (KOReader 2024.04 or newer, reflowable books downloaded from Tàng Thư).
+- Two-way sync for highlights (color and style) and notes with the website (KOReader 2024.04 or newer, reflowable books downloaded from KeepaPage).
 - **Reading statistics** right on your e-reader and on the web, including **sleep screen** support (see below).
-- While signed in, the built-in "Progress sync" is disabled *in memory only* when it points to the same Tàng Thư server. If it was syncing automatically, the plugin switches on its own auto-fetch and auto-upload. Removing the plugin restores Progress sync as before.
+- While signed in, the built-in "Progress sync" is disabled *in memory only* when it points to the same KeepaPage server. If it was syncing automatically, the plugin switches on its own auto-fetch and auto-upload. Removing the plugin restores Progress sync as before.
 
 ## Installation
 
@@ -36,15 +36,15 @@ App Store will notify you whenever a new version is released.
 
 ## Usage
 
-If KOReader has saved credentials for `https://read.io.vn/opds` or a custom HTTPS catalog ending in `/opds` named exactly `Tàng Thư` or `Tang Thu`, the plugin signs in automatically the first time you open a book.
+If KOReader has saved credentials for `https://keepapage.com/opds` (or legacy `https://read.io.vn/opds`) or a custom HTTPS catalog ending in `/opds` named `KeepaPage` (or legacy `Tàng Thư` / `Tang Thu`), the plugin signs in automatically the first time you open a book.
 
-Otherwise, tap **Tools › Sync Tàng Thư** (or go to **Tools › Tàng Thư › Sign in to Tàng Thư…**) and enter your site URL, username, and OPDS password (found in Account Settings on the web).
+Otherwise, tap **Tools › Sync KeepaPage** (or go to **Tools › KeepaPage › Sign in to KeepaPage…**) and enter your site URL (e.g. `https://keepapage.com`), username, and OPDS password (found in Account Settings on the web).
 
-To sync with a single gesture without opening the menu, choose a quick gesture in **Settings › Taps and gestures › Tàng Thư sync gesture** (or **Tools › Tàng Thư › Quick sync gesture**). The actions *Tàng Thư: sync now* (available in both the file manager and reader), *Tàng Thư: upload position and highlights*, and *Tàng Thư: fetch latest position and highlights* can also be freely assigned in Gesture manager.
+To sync with a single gesture without opening the menu, choose a quick gesture in **Settings › Taps and gestures › KeepaPage sync gesture** (or **Tools › KeepaPage › Quick sync gesture**). The actions *KeepaPage: sync now* (available in both the file manager and reader), *KeepaPage: upload position and highlights*, and *KeepaPage: fetch latest position and highlights* can also be freely assigned in Gesture manager.
 
 ## Reading Statistics
 
-Open **Tools › Tàng Thư › Reading statistics** (available both while reading and in the file manager). Data comes from **KOReader's built-in Reading statistics** (Tools › Reading statistics must be enabled), merged with your other devices and Tàng Thư web reading time on the same account.
+Open **Tools › KeepaPage › Reading statistics** (available both while reading and in the file manager). Data comes from **KOReader's built-in Reading statistics** (Tools › Reading statistics must be enabled), merged with your other devices and KeepaPage web reading time on the same account.
 
 The statistics window has the following tabs (swipe left/right to switch, swipe down to close):
 
@@ -71,9 +71,9 @@ KOReader's sleep screen message and unlock gestures keep working normally. If yo
 
 ### Statistics Sync
 
-When auto-sync is enabled, statistics sync in the background at most once per hour when returning to the file manager after closing a book or when opening the statistics window. Tap **Sync statistics now** to upload and fetch at any time. The plugin uses your configured Tàng Thư site URL and batches all sync payloads into a single request when supported by the server.
+When auto-sync is enabled, statistics sync in the background at most once per hour when returning to the file manager after closing a book or when opening the statistics window. Tap **Sync statistics now** to upload and fetch at any time. The plugin uses your configured KeepaPage site URL and batches all sync payloads into a single request when supported by the server.
 
-The actions *Tàng Thư: reading statistics*, *Tàng Thư: current book statistics*, and *Tàng Thư: reading achievements* can also be assigned to gestures.
+The actions *KeepaPage: reading statistics*, *KeepaPage: current book statistics*, and *KeepaPage: reading achievements* can also be assigned to gestures.
 
 The sleep screen uses cached statistics to avoid scanning the database while the device sleeps. Open the statistics window to refresh totals. Use the final site URL for sign-in because authenticated requests do not follow redirects.
 

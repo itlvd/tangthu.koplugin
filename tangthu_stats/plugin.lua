@@ -1,5 +1,5 @@
 --[[--
-Reading statistics inside the Tàng Thư plugin: the popups, the menu, the
+Reading statistics inside the KeepaPage plugin: the popups, the menu, the
 upload to the website and the sleep screen. Mixed into the plugin class by
 main.lua (TangThu methods), so it shares the account and the HTTP client.
 
@@ -46,7 +46,7 @@ local function patchScreensaver()
         local widget
         if plugin and plugin.statsSleepWidget then
             local okw, w = pcall(plugin.statsSleepWidget, plugin)
-            if okw then widget = w else logger.warn("Tàng Thư: sleep screen not drawn", w) end
+            if okw then widget = w else logger.warn("KeepaPage: sleep screen not drawn", w) end
         end
         if not widget then
             ss.screensaver_type = "disable"
@@ -177,7 +177,7 @@ function P:showStats(tab)
     if not self:statsAvailable(true) and not next(Source.cache().remote.days or {}) then return end
     local ok, ctx = pcall(self.statsContext, self)
     if not ok then
-        logger.warn("Tàng Thư: statistics failed", ctx)
+        logger.warn("KeepaPage: statistics failed", ctx)
         info("Could not read statistics data.")
         return
     end
@@ -204,7 +204,7 @@ function P:goalDialog(window)
     local current = self.settings.goal and self.settings.goal.books or 0
     UIManager:show(SpinWidget:new{
         title_text = "Yearly Reading Goal",
-        info_text = "Number of books to finish this year (0 = no goal). Shared with the Tàng Thư website.",
+        info_text = "Number of books to finish this year (0 = no goal). Shared with the KeepaPage website.",
         value = current > 0 and current or 12, value_min = 0, value_max = 1000, value_step = 1, value_hold_step = 10,
         unit = "books", ok_text = "Save", cancel_text = "Cancel",
         callback = function(spin)
@@ -300,7 +300,7 @@ end
 function P:syncStats(fetch, interactive)
     if interactive then
         if not self:statsSyncOn() then
-            info("Please sign in to Tàng Thư and enable statistics sync.")
+            info("Please sign in to KeepaPage and enable statistics sync.")
             return
         end
         return self:manualSync{ stats = true, fetch_stats = fetch }
@@ -448,7 +448,7 @@ end
 function P:previewSleep()
     local ok, w = pcall(self.statsSleepWidget, self)
     if not ok then
-        logger.warn("Tàng Thư: sleep preview failed", w)
+        logger.warn("KeepaPage: sleep preview failed", w)
         info("Could not render sleep screen.")
         return
     end
@@ -529,7 +529,7 @@ function P:statsMenu()
             },
         },
         {
-            text = "Sync statistics with Tàng Thư web",
+            text = "Sync statistics with KeepaPage web",
             checked_func = function() return self.settings.sync_stats ~= false end,
             callback = function()
                 self.settings.sync_stats = self.settings.sync_stats == false
@@ -559,11 +559,11 @@ end
 
 function P:registerStatsActions(Dispatcher)
     Dispatcher:registerAction("tangthu_stats", { category = "none", event = "TangThuStats",
-        title = "Tàng Thư: reading statistics", general = true })
+        title = "KeepaPage: reading statistics", general = true })
     Dispatcher:registerAction("tangthu_stats_book", { category = "none", event = "TangThuStatsBook",
-        title = "Tàng Thư: current book statistics", reader = true })
+        title = "KeepaPage: current book statistics", reader = true })
     Dispatcher:registerAction("tangthu_achievements", { category = "none", event = "TangThuAchievements",
-        title = "Tàng Thư: reading achievements", general = true })
+        title = "KeepaPage: reading achievements", general = true })
 end
 
 function P:onTangThuStats() self:showStats("overview") return true end
