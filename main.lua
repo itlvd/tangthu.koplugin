@@ -63,6 +63,7 @@ require("tangthu_stats/plugin").mixin(TangThu)
 local StatsSource = require("tangthu_stats/source")
 local Net = require("tangthu_net")
 local Delta = require("tangthu_delta")
+local Choice = require("tangthu_choice")
 
 -- The reader and file manager share settings and a single sync worker.
 local shared, pending, running = { session = {} }, {}, false
@@ -207,6 +208,7 @@ function TangThu:init()
         shared.settings_obj = LuaSettings:open(self.settings_file)
         shared.settings = shared.settings_obj:readSetting("settings", { silent_jump = true })
         shared.queue = shared.settings_obj:readSetting("queue", {})
+        shared.versions = shared.settings_obj:readSetting("versions", {})
         shared.highlights = shared.settings_obj:readSetting("highlights", {})
         shared.settings.auto_sync = nil
         shared.outbox = shared.settings_obj:readSetting("outbox", {})
@@ -214,6 +216,7 @@ function TangThu:init()
         shared.accounts = shared.settings_obj:readSetting("accounts", {})
     end
     self.settings_obj, self.settings = shared.settings_obj, shared.settings
+    self.versions = shared.versions
     self.queue, self.highlight_base = shared.queue, shared.highlights
     self.outbox, self.invalid = shared.outbox, shared.invalid
     self.device_id = G_reader_settings:readSetting("device_id")
@@ -241,6 +244,7 @@ function TangThu:save()
     if self.saving_checkpoint then self.checkpoint_dirty = true; return end
     self.settings_obj:saveSetting("settings", self.settings)
     self.settings_obj:saveSetting("queue", self.queue)
+    self.settings_obj:saveSetting("versions", self.versions)
     self.settings_obj:saveSetting("highlights", self.highlight_base)
     self.settings_obj:saveSetting("outbox", self.outbox)
     self.settings_obj:saveSetting("invalid", self.invalid)
@@ -569,19 +573,20 @@ function TangThu:restoreAccount()
         self.settings.sync_highlights = false
     end
     if not saved then return end
-    for _, name in ipairs{"queue", "highlight_base", "outbox", "invalid"} do
-        for doc, data in pairs(saved[name]) do self[name][doc] = data end
+    for _, name in ipairs{"queue", "highlight_base", "outbox", "invalid", "versions"} do
+        for doc, data in pairs(saved[name] or {}) do self[name][doc] = data end
     end
     shared.accounts[id] = nil
 end
 
 function TangThu:clearSyncData()
+    Choice.close(self)
     if self:signedIn() then
         self:rememberPosition()
         Delta.capture(self, self.document_digest)
         local id, saved = account(self), {}
         shared.accounts[id], shared.settings.previous_account = saved, id
-        for _, name in ipairs{"queue", "highlight_base", "outbox", "invalid"} do
+        for _, name in ipairs{"queue", "highlight_base", "outbox", "invalid", "versions"} do
             saved[name] = {}
             for doc, data in pairs(self[name]) do
                 saved[name][doc], self[name][doc] = data, nil
@@ -614,7 +619,7 @@ end
 
 -- Keeps what was read here since the last upload in the queue, with the
 -- time it was read, whether or not anything syncs by itself. An upload the
--- user asks for by name (force) counts as read now, so it always wins.
+-- user asks for by name (force) counts as read now. A pending choice still needs review.
 function TangThu:rememberPosition(force)
     if not self:signedIn() or not self.ui.document or not self.document_digest then return end
     local item = self:positionItem(self.document_digest)
@@ -628,6 +633,8 @@ function TangThu:rememberPosition(force)
         return
     end
     item.read_at = item.read_at or (self.last_page_turn > 0 and self.last_page_turn) or os.time()
+    item.base_version = queued and queued.base_version or self.versions[item.document] or 0
+    if queued and queued.blocked then item.blocked = true end
     self.queue[item.document] = item
     self:save()
 end
@@ -639,6 +646,7 @@ local function wirePosition(item, want_replaced)
     return { document = item.document, progress = item.progress, percentage = item.percentage,
         device = item.device, device_id = item.device_id,
         age = item.read_at and math.max(0, os.time() - item.read_at) or nil,
+        base_version = item.base_version or 0, resolve = item.resolve,
         want_replaced = want_replaced or nil }
 end
 
@@ -676,14 +684,42 @@ function TangThu:applyPosition(body, job, replaced)
         if job.interactive then return "No saved position for this book yet." end
         return
     end
+    local function acceptVersion()
+        if body.version and self.versions[job.digest] ~= body.version then
+            self.versions[job.digest] = body.version
+            self:save()
+        end
+    end
     if body.device_id == self.device_id and body.progress == job.uploaded then return end
     local unsent = job.queued
     if not job.interactive and job.stale then unsent = nil end
     local key = tostring(body.progress) .. "@" .. tostring(body.timestamp)
     local seen = self.seen_position == key
     if body.progress == self:position() then
+        if body.version and unsent and self.queue[job.digest] == unsent and unsent.progress == body.progress then
+            self.queue[job.digest], self.last_pushed = nil, body.progress
+            self:save()
+        end
+        acceptVersion()
         self:markSeen(key)
         return
+    end
+    if unsent and body.version and job.interactive and not job.positions and self.queue[job.digest] == unsent
+            and not unsent.blocked then
+        unsent.blocked = true
+        self:save()
+    end
+    if unsent and unsent.blocked and body.version then
+        if not self:hasPosition(body.progress) then return notInFile(body) end
+        if not job.interactive then return "Two reading positions. Use Sync to choose." end
+        if job.accept_position ~= body.version or job.accept_item ~= unsent then
+            Choice.position(self, job, body, function()
+                return self:isCurrent(job) and shared.session == job.session
+            end)
+            return "Position pending your choice."
+        end
+        if self.page_revision ~= job.page_revision or self.queue[job.digest] ~= unsent then return end
+        unsent, seen = nil, false
     end
     if replaced and seen then return end
     if not job.interactive then
@@ -700,6 +736,7 @@ function TangThu:applyPosition(body, job, replaced)
         if not self:isCurrent(job) or shared.session ~= job.session then return end
         if self.queue[job.digest] and self.queue[job.digest] ~= job.queued then return end
         self:goTo(body.progress)
+        acceptVersion()
         if self.queue[job.digest] then
             self.queue[job.digest] = nil
             self:save()
@@ -1022,11 +1059,21 @@ function TangThu:handleSync(job, payload, highlights, result)
         if item and answer.document and item.document ~= answer.document then
             err = { message = "Unexpected document in position reply." }
         end
-        if item and not err then
+        local pendingChoice = answer.conflict or (answer.stale and answer.version and interactive
+            and job.pull and item and item.document == job.digest)
+        if item and pendingChoice and not err then
+            if self.queue[item.document] == item then item.blocked = true; self:save() end
+            if not (current and job.pull and item.document == job.digest) then
+                notices[#notices + 1] = "Position pending. Open the book and use Sync to choose."
+            end
+        elseif item and not err then
             if answer.replaced and current and item.document == job.digest then replaced = answer.replaced end
             if answer.stale then stale_position = true else sent_position = true end
         end
-        if item and self.queue[item.document] == item then
+        if item and not err and not answer.conflict and answer.version and not answer.stale then
+            self.versions[item.document] = answer.version
+        end
+        if item and self.queue[item.document] == item and not pendingChoice then
             if not err then
                 self.queue[item.document] = nil
             end
@@ -1048,7 +1095,7 @@ function TangThu:handleSync(job, payload, highlights, result)
     end
     if job.clock_warning then notices[#notices + 1] = "Check the device clock or use Upload to confirm the current position." end
     if job.digest and self.invalid[job.digest] then notices[#notices + 1] = "Invalid or duplicate highlight. Changes kept locally." end
-    if current and job.pull and result.pull and not result.pull.error then
+    if current and job.pull and not job.accept_note and (replaced or result.pull and not result.pull.error) then
         notices[#notices + 1] = self:applyPosition(replaced or result.pull, job, replaced ~= nil)
     end
     if payload.annotation_delta and self:highlightsOn() then
@@ -1072,9 +1119,15 @@ function TangThu:handleSync(job, payload, highlights, result)
                 UIManager:setDirty(self.view and self.view.dialog or self.ui, "ui")
                 notices[#notices + 1] = "Highlights updated from web."
             end
+            if interactive and req.pull and valid() then
+                local resolution = Choice.annotation(self, job, body, function()
+                    return valid() and shared.session == job.session
+                end, Delta.capture)
+                if resolution then warning = resolution end
+            end
             if warning then notices[#notices + 1] = warning end
             job.after = req.pull and type(body.next) == "string" and body.next ~= "" and body.next or nil
-            job.more = not warning and (highlights.more or job.after)
+            job.more = job.after or (not warning and highlights.more)
             if job.more then job.skipped[req.document] = nil end
         end
     end
@@ -1105,7 +1158,9 @@ function TangThu:handleSync(job, payload, highlights, result)
     elseif interactive and #notices == 0 then
         notices[1] = "Synced with KeepaPage."
     end
-    if #notices > 0 and not job.more and not self.suspended and not shared.sleeping then toast(table.concat(notices, "\n")) end
+    if #notices > 0 and not self.choice and not job.more and not self.suspended and not shared.sleeping then
+        toast(table.concat(notices, "\n"))
+    end
 end
 
 function TangThu:sync(options)
@@ -1119,6 +1174,7 @@ function TangThu:sync(options)
         position = position, page_revision = self.page_revision, last_page_turn = self.last_page_turn,
         session = shared.session, interactive = options.interactive, pull = options.pull,
         stats_updated = options.stats_updated, skipped = {},
+        accept_position = options.accept_position, accept_item = options.accept_item, accept_note = options.accept_note,
     }
     if position then self:rememberPosition(options.push and options.force_push) end
     if shared.sleeping or self.suspended then return end
@@ -1161,7 +1217,7 @@ function TangThu:sync(options)
             local positions = {}
             job.positions = {}
             local function add(item)
-                if not item then return end
+                if not item or item.blocked then return end
                 if not item.read_at or item.read_at > os.time() or item.clock_invalid then
                     if not item.clock_invalid then item.clock_invalid = true; self:save() end
                     job.clock_warning = true
@@ -1221,6 +1277,7 @@ function TangThu:sync(options)
             if options.interactive and not self.suspended then
                 if job.clock_warning then toast("Check the device clock or use Upload to confirm the position.")
                 elseif next(self.invalid) then toast("Invalid or duplicate highlight. Changes kept locally.")
+                elseif next(self.queue) or next(self.outbox) then toast("Changes pending. Open the book and use Sync to review.")
                 else toast("Synced with KeepaPage.") end
             end
             finish()
@@ -1245,7 +1302,7 @@ function TangThu:sync(options)
                 if not job.received or pages >= 48 or shared.sleeping or job.session ~= shared.session
                     or not (job.more or next(job.skipped) and options.push and next(self.outbox))
                     or not self:connected() then finish(); return end
-                job.stats_plan, job.positions, job.queued = nil, {}, nil
+                job.stats_plan, job.positions = nil, {}
                 payload = {}
                 plan(false)
                 if payload.annotation_delta then send() else finish() end
@@ -1326,9 +1383,29 @@ function TangThu:onReaderReady()
     end
 end
 
+function TangThu:stopIdleUpload()
+    if self.idle_task then UIManager:unschedule(self.idle_task); self.idle_task = nil end
+end
+
+-- Opt-in debounce. Never start Wi-Fi or hold the page turn for a request.
+function TangThu:scheduleIdleUpload()
+    self:stopIdleUpload()
+    if not self.settings.idle_upload or not self:signedIn() or not self.document_session then return end
+    local session, book = shared.session, self.document_session
+    self.idle_task = function()
+        self.idle_task = nil
+        if shared.session ~= session or self.document_session ~= book or self.suspended
+                or self.closed or not self.settings.idle_upload then return end
+        self:checkpoint(false)
+        if self:connected() and (next(self.queue) or next(self.outbox)) then self:sync{ push = true } end
+    end
+    UIManager:scheduleIn(10, self.idle_task)
+end
+
 function TangThu:onPageUpdate(page)
     if page == nil or not self.document_session then return end
     self.page_revision = self.page_revision + 1
+    self:scheduleIdleUpload()
     self.last_page_turn = os.time()
     if self.ui.doc_settings then self.ui.doc_settings:saveSetting("tangthu_last_page_turn", self.last_page_turn) end
 end
@@ -1352,9 +1429,12 @@ end
 
 function TangThu:onAnnotationsModified()
     self.annotations_dirty = true
+    self:scheduleIdleUpload()
 end
 
 function TangThu:onCloseDocument()
+    Choice.close(self)
+    self:stopIdleUpload()
     UIManager:unschedule(self.open_task)
     self:checkpoint(true)
     if self:active() then
@@ -1368,6 +1448,8 @@ function TangThu:onCloseDocument()
 end
 
 function TangThu:onSuspend()
+    Choice.close(self)
+    self:stopIdleUpload()
     -- Only saved here, never sent: the radio goes off with the screen.
     self:checkpoint(false)
     shared.sleeping = true
@@ -1393,6 +1475,8 @@ function TangThu:onNetworkConnected()
 end
 
 function TangThu:onCloseWidget()
+    Choice.close(self)
+    self:stopIdleUpload()
     self.closed = true
     UIManager:unschedule(self.open_task)
 end
@@ -1693,6 +1777,16 @@ function TangThu:menu()
             checked_func = function() return self.settings.auto_push == true end,
             callback = function()
                 self.settings.auto_push = not self.settings.auto_push
+                self:save()
+            end,
+        },
+        {
+            text = "Upload after 10 seconds of inactivity",
+            help_text = "Send position and highlight changes in the background only when already connected.",
+            checked_func = function() return self.settings.idle_upload == true end,
+            callback = function()
+                self.settings.idle_upload = not self.settings.idle_upload
+                self:scheduleIdleUpload()
                 self:save()
             end,
         },

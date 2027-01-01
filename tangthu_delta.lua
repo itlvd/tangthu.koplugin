@@ -62,6 +62,8 @@ function M.capture(p, doc)
                 dirty = true
             end
             edits[k] = sent
+        elseif b and b.blocked then
+            b.blocked, dirty = nil, true
         end
     end
     for id, b in pairs(base) do
@@ -81,14 +83,29 @@ function M.capture(p, doc)
     return live
 end
 
+-- A book waiting only for a decision must not starve other books.
+local function sendable(p, doc)
+    local pending = p.outbox[doc]
+    if not pending then return false end
+    local base = p.highlight_base[doc] or {}
+    for _, a in pairs(pending.edits) do
+        if not (base[a.id] and base[a.id].blocked) then return true end
+    end
+    for id in pairs(pending.deleted) do
+        if not (base[id] and base[id].blocked) then return true end
+    end
+    return false
+end
+
 -- Queue one bounded page per job so neither the pipe nor the UI holds a
 -- complete, multi-megabyte response. Acknowledged entries leave the outbox.
 function M.plan(p, doc, push, pull, live, skipped)
     if not p:highlightsOn() or p.highlights_unsupported then return end
     if not live or p.invalid[doc] or skipped[doc] then doc, pull = nil, false end
-    if push and (not doc or not p.outbox[doc]) and not pull then
+    if push and not pull and not sendable(p, doc) then
+        doc = nil
         for d in pairs(p.outbox) do
-            if not p.invalid[d] and not skipped[d] then doc = d; break end
+            if not p.invalid[d] and not skipped[d] and sendable(p, d) then doc = d; break end
         end
     end
     if not doc then return end
@@ -97,10 +114,13 @@ function M.plan(p, doc, push, pull, live, skipped)
     local req = { document = doc, annotations = {}, delete = {}, pull = pull or false }
     local snap = { doc = doc, sent = {} }
     local size, count = 0, 0
+    local base = p.highlight_base[doc] or {}
     if pending then
         for k, a in pairs(pending.edits) do
             local bytes = #a.note + #a.text + #a.pos0 + #a.pos1 + #(a.previous and a.previous.note or "") + 512
-            if bytes > 512000 or #a.note > 65536 then
+            if a.id and base[a.id] and base[a.id].blocked then
+                -- Only a read can resolve a pending choice.
+            elseif bytes > 512000 or #a.note > 65536 then
                 snap.invalid = true
             elseif count >= 192 or size + bytes > 400000 and count > 0 then
                 snap.more = true
@@ -111,13 +131,16 @@ function M.plan(p, doc, push, pull, live, skipped)
         end
         for id, v in pairs(pending.deleted) do
             if count >= 192 then snap.more = true; break end
-            req.delete[id], count = v, count + 1
+            if not (base[id] and base[id].blocked) then
+                req.delete[id], count = v, count + 1
+            end
         end
     end
+    if count == 0 and not req.pull and not snap.invalid then return end
     if snap.more then req.pull = false end
     if req.pull then
         req.known = {}
-        for id, b in pairs(p.highlight_base[doc] or {}) do req.known[id] = b.v or 0 end
+        for id, b in pairs(base) do req.known[id] = b.blocked and 0 or b.v or 0 end
     end
     return req, snap
 end
@@ -142,6 +165,7 @@ function M.apply(p, req, snap, body, current, yieldUI)
     local warning = snap.invalid and "A note is too large. It remains on this device." or nil
     for _, id in ipairs(body.conflicts) do
         conflicts[id] = true
+        if base[id] then base[id].blocked, dirty = true, true end
         warning = "Conflicting highlights kept on both devices. Review your edits before syncing again."
     end
     local n = 0
@@ -161,7 +185,8 @@ function M.apply(p, req, snap, body, current, yieldUI)
     for _, id in ipairs(body.removed) do
         local b = base[id]
         if b and not conflicts[id] then
-            if req.delete[id] and pending and pending.deleted[id] == req.delete[id] then
+            if pending and pending.deleted[id] and (pending.deleted[id] == req.delete[id]
+                    or (req.pull and live and not live[b.k])) then
                 pending.deleted[id], base[id], dirty = nil, nil, true
             elseif req.pull and live and matches(live[b.k], b) and not (pending and pending.edits[b.k]) then
                 p:removeHighlight(live[b.k])
@@ -177,6 +202,10 @@ function M.apply(p, req, snap, body, current, yieldUI)
             local k = b and b.k or key(r)
             local a, sent = live and live[k], snap.sent[k]
             local changed = pending and (pending.edits[k] or pending.deleted[r.id])
+            -- A resolution may already have succeeded before a lost reply.
+            if b and b.blocked and a and same(a, r) and pending and same(a, pending.edits[k]) then
+                sent = pending.edits[k]
+            end
             local ack = sent and (not sent.id or sent.id == r.id)
             local applied
             if req.pull and live then
