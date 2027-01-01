@@ -263,7 +263,7 @@ p:onTangThuSync()
 check(#requests == 0, "manual sync returns before the network request")
 local busy_seen = false
 for _, w in ipairs(shown) do
-    if w.text == "Tàng Thư: syncing…" and w.modal == false then busy_seen = true end
+    if w.text == "KeepaPage: syncing…" and w.modal == false then busy_seen = true end
 end
 check(busy_seen, "non-modal busy message shown")
 drainScheduled()
@@ -287,13 +287,13 @@ responses["PUT /tangthu/sync"] = nil -- Remaining scenarios also exercise a lega
 p.settings.auto_pull, p.settings.auto_push = true, true
 reset()
 responses["GET /syncs/progress/0123456789abcdef0123456789abcdef"] = { 200, {
-    progress = "/body/DocFragment[5]/body/p[1]/text().0", percentage = 0.5, device = "Tàng Thư Web",
+    progress = "/body/DocFragment[5]/body/p[1]/text().0", percentage = 0.5, device = "KeepaPage Web",
     device_id = "tangthu-web", timestamp = 1800000000, tangthu = { chapter = "Chương 4" } } }
 p:onReaderReady()
 drainScheduled()
 check(events[1] and events[1].name == "GotoXPointer" and events[1].arg == "/body/DocFragment[5]/body/p[1]/text().0", "jumped to web position")
 local t = toasts()[1]
-check(t and t:find("Chương 4", 1, true) and t:find("Tàng Thư Web", 1, true), "toast names chapter and source")
+check(t and t:find("Chương 4", 1, true) and t:find("KeepaPage Web", 1, true), "toast names chapter and source")
 check(p.before_jump == "/body/DocFragment[2]/body/p[3]/text().0", "position before the jump kept for undo")
 
 -- 6. A position older than the last page turn here is ignored.
@@ -412,9 +412,9 @@ p:onReaderReady()
 reset()
 ui.kosync:updateProgress(true, true)
 drainScheduled()
-check(requests[#requests] and requests[#requests].method == "PUT", "built-in 'push' menu uses Tàng Thư")
+check(requests[#requests] and requests[#requests].method == "PUT", "built-in 'push' menu uses KeepaPage")
 
--- 11. First run with a Tàng Thư OPDS catalog in KOReader: signed in automatically.
+-- 11. First run with a KeepaPage / legacy Tàng Thư OPDS catalog in KOReader: signed in automatically.
 p:signOut()
 p.settings.opds_checked = nil
 stored["/settings/opds.lua"] = { servers = {
@@ -429,7 +429,26 @@ check(not p3:signedIn(), "fresh install starts signed out")
 p3:onReaderReady()
 drainScheduled()
 check(requests[1] and requests[1].url == "https://sach.example/kosync/users/auth", "skip unrelated and plaintext catalogs")
-check(p3:signedIn() and p3.settings.username == "ban-doc", "signed in from the OPDS catalog")
+check(p3:signedIn() and p3.settings.username == "ban-doc", "signed in from legacy Tàng Thư OPDS catalog")
+
+-- 11b. OPDS auto-detect supports both keepapage.com and read.io.vn hosts, plus KeepaPage and Tang Thu titles.
+for _, tc in ipairs({
+    { name = "keepapage.com host", server = { title = "My Books", url = "https://keepapage.com/opds", username = "reader-kp", password = "ab3def7hjk" }, expect_url = "https://keepapage.com/kosync/users/auth" },
+    { name = "read.io.vn legacy host", server = { title = "Old Catalog", url = "https://read.io.vn/opds/", username = "reader-old", password = "ab3def7hjk" }, expect_url = "https://read.io.vn/kosync/users/auth" },
+    { name = "KeepaPage custom title", server = { title = "KeepaPage", url = "https://mirror.example/opds", username = "reader-custom", password = "ab3def7hjk" }, expect_url = "https://mirror.example/kosync/users/auth" },
+    { name = "Tang Thu legacy title", server = { title = "tang thu", url = "https://legacy.example/opds", username = "reader-tt", password = "ab3def7hjk" }, expect_url = "https://legacy.example/kosync/users/auth" },
+}) do
+    p3:signOut()
+    p3.settings.opds_checked = nil
+    stored["/settings/opds.lua"] = { servers = { tc.server } }
+    reset()
+    local px = newReader(nil)
+    px:onReaderReady()
+    drainScheduled()
+    check(requests[1] and requests[1].url == tc.expect_url, "OPDS auto-detect (" .. tc.name .. ") url")
+    check(px:signedIn() and px.settings.username == tc.server.username, "OPDS auto-detect (" .. tc.name .. ") signed in")
+    p3 = px
+end
 
 -- 12. Signing out stops syncing.
 reset()
@@ -704,15 +723,15 @@ check(dispatcher_actions.tangthu_sync and dispatcher_actions.tangthu_sync.genera
     "tangthu_sync dispatcher action is general")
 local menu_items = {}
 p:addToMainMenu(menu_items)
-check(menu_items.tangthu_sync and menu_items.tangthu_sync.sorting_hint == "tools", "direct sync menu item in tools")
-check(menu_items.tangthu and menu_items.tangthu.sorting_hint == "tools" and menu_items.tangthu.separator == true,
-    "Tàng Thư submenu in tools with separator")
+check(menu_items.tangthu_sync and menu_items.tangthu_sync.text == "Sync KeepaPage" and menu_items.tangthu_sync.sorting_hint == "tools", "direct sync menu item in tools")
+check(menu_items.tangthu and menu_items.tangthu.text == "KeepaPage" and menu_items.tangthu.sorting_hint == "tools" and menu_items.tangthu.separator == true,
+    "KeepaPage submenu in tools with separator")
 check(menu_items.tangthu_sync_gesture and menu_items.tangthu_sync_gesture.sorting_hint == "taps_and_gestures",
     "quick sync gesture menu item in Settings > Taps and gestures")
 local tabs = menu_sorter_stub:mergeAndSort("reader", menu_items, {})
 check(tabs[2][1] == menu_items.tangthu_sync and tabs[2][2] == menu_items.tangthu,
-    "MenuSorter puts Sync Tàng Thư (#1) and Tàng Thư (#2) first in Tools")
-check(tabs[2][3] and tabs[2][3].text == "Read timer", "built-in tools remain right below Tàng Thư")
+    "MenuSorter puts Sync KeepaPage (#1) and KeepaPage (#2) first in Tools")
+check(tabs[2][3] and tabs[2][3].text == "Read timer", "built-in tools remain right below KeepaPage")
 
 -- Custom reader_menu_order.lua mentioning tangthu is respected.
 settings_dir = "/tmp"
@@ -743,11 +762,11 @@ gp:signOut()
 local dialog_shown = false
 signed_ui_menu.tangthu_sync.callback()
 for _, w in ipairs(shown) do
-    if w.title == "Sign in to Tàng Thư" then dialog_shown = true end
+    if w.title == "Sign in to KeepaPage" then dialog_shown = true end
 end
 check(dialog_shown, "direct sync button opens sign-in dialog when signed out")
 local sub = gp:menu()
-check(sub[1] and sub[1].text == "Sync now", "Sync now is first inside Tàng Thư submenu")
+check(sub[1] and sub[1].text == "Sync now", "Sync now is first inside KeepaPage submenu")
 
 -- 20. Quick sync gesture settings: both menus stay in sync with KOReader's Gesture manager.
 local function newGesturePlugin(is_reader, reader_tbl, fm_tbl)
@@ -781,7 +800,7 @@ local updated_menu = 0
 local fake_touchmenu = { updateItems = function() updated_menu = updated_menu + 1 end }
 local gmenu = gp:syncGestureMenu()
 check(findMenuItem(gmenu, "Off").checked_func() == true, "quick sync gesture starts off")
-check(signed_ui_menu.tangthu_sync_gesture.text_func() == "Tàng Thư sync gesture: Off",
+check(signed_ui_menu.tangthu_sync_gesture.text_func() == "KeepaPage sync gesture: Off",
     "Settings > Taps and gestures label shows Off")
 
 -- Bind double_tap_top_right_corner: applies to both reader and file manager tables.
@@ -794,7 +813,7 @@ check(g_data.gesture_fm.double_tap_top_right_corner
     "file manager gesture bound to tangthu_sync")
 check(g_plugin.updated == true and g_plugin.flushed() == 1 and updated_menu == 1,
     "gesture manager marked updated, flushed, and menu refreshed")
-check(signed_ui_menu.tangthu_sync_gesture.text_func() == "Tàng Thư sync gesture: Double tap top right corner",
+check(signed_ui_menu.tangthu_sync_gesture.text_func() == "KeepaPage sync gesture: Double tap top right corner",
     "Settings label reflects bound gesture")
 check(findMenuItem(gmenu, "Double tap top right corner").checked_func() == true,
     "bound gesture radio is checked")
@@ -829,7 +848,7 @@ check(g_data.gesture_fm.hold_top_right_corner == nil, "sole tangthu_sync gesture
 
 -- Custom gesture bound via KOReader Gesture Manager shows as Custom.
 g_data.gesture_reader.two_finger_tap_top_right_corner = { tangthu_sync = true }
-check(signed_ui_menu.tangthu_sync_gesture.text_func() == "Tàng Thư sync gesture: Custom",
+check(signed_ui_menu.tangthu_sync_gesture.text_func() == "KeepaPage sync gesture: Custom",
     "custom Gesture manager binding shown as Custom")
 local custom_gmenu = gp:syncGestureMenu()
 check(findMenuItem(custom_gmenu, "Custom in Gesture manager") ~= nil,
@@ -882,7 +901,7 @@ local function openBook(xp)
 end
 local function turn(plugin, view, xp) view.rolling.xp = xp; plugin:onPageUpdate(1) end
 local function web(xp, timestamp)
-    return { progress = xp, percentage = 0.5, device = "Tàng Thư Web", device_id = "tangthu-web", timestamp = timestamp,
+    return { progress = xp, percentage = 0.5, device = "KeepaPage Web", device_id = "tangthu-web", timestamp = timestamp,
         age = os.time() - timestamp, tangthu = { chapter = "Chương web" } }
 end
 local function own(xp) return { progress = xp, percentage = 0.5, device = "Kobo_test", device_id = "DEVICE-A", timestamp = os.time() } end
@@ -925,7 +944,7 @@ local rlib = TangThu:new{ ui = { menu = { registerToMainMenu = function() end } 
 rlib:onTangThuSync()
 drainScheduled()
 check(sentPosition() and sentPosition().progress == XP(9, 6) and not next(rlib.queue), "library sync sends it")
-check(toasts()[1] == "Reading position uploaded to Tàng Thư.", "library sync says so")
+check(toasts()[1] == "Reading position uploaded to KeepaPage.", "library sync says so")
 
 -- Nothing read: nothing sent, and the newer web position is taken at once.
 reset()

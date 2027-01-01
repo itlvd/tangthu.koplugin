@@ -166,7 +166,7 @@ function StatsWindow:build()
         used = title:getSize().h + group[2]:getSize().h
     else
         local t = HorizontalGroup:new{ align = "center",
-            text("Tàng Thư · Reading Statistics · " .. Data.shortDate(self.ctx.model.today), 13, { color = C.label }),
+            text("KeepaPage · Reading Statistics · " .. Data.shortDate(self.ctx.model.today), 13, { color = C.label }),
         }
         table.insert(group, vspan(14))
         table.insert(group, CenterContainer:new{ dimen = Geom:new{ w = W, h = t:getSize().h }, t })
@@ -677,7 +677,7 @@ end
 
 local function bookTitle(info, key)
     local t = info and info.title
-    if not t or t == "" then t = key and key:match("^tt:") and "Tàng Thư Book" or "Untitled Book" end
+    if not t or t == "" then t = key and key:match("^tt:") and "KeepaPage Book" or "Untitled Book" end
     return t
 end
 

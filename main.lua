@@ -1,12 +1,12 @@
 --[[--
-Tàng Thư: reading position sync between KOReader, the Tàng Thư web reader
+KeepaPage: reading position sync between KOReader, the KeepaPage web reader
 and other devices.
 
 It speaks the same protocol as KOReader's built-in "Progress sync" (kosync)
-against <site>/kosync, with the Tàng Thư username and OPDS password, and
-adds what the built-in plugin lacks for Tàng Thư:
+against <site>/kosync, with the KeepaPage username and OPDS password, and
+adds what the built-in plugin lacks for KeepaPage:
 
-  * no setup when the Tàng Thư OPDS catalog is already in KOReader (the
+  * no setup when the KeepaPage OPDS catalog is already in KOReader (the
     account is taken from it);
   * manual sync by default; optional background fetch on open or Wi-Fi
     return, and optional background upload on book close;
@@ -15,7 +15,7 @@ adds what the built-in plugin lacks for Tàng Thư:
   * jumps tell where the position comes from (chapter, web or device) and
     can be undone;
   * highlights and notes sync both ways with the website (KOReader 2024.04
-    or newer, reflowable books downloaded from Tàng Thư);
+    or newer, reflowable books downloaded from KeepaPage);
   * reading statistics (tangthu_stats/): overview, year and months, reading
     calendar and streaks, habits, records, achievements and the open book,
     from KOReader's own statistics database merged with the reader's other
@@ -23,7 +23,7 @@ adds what the built-in plugin lacks for Tàng Thư:
     cover), and are sent to the website (koreader/STATS.md).
 
 While this plugin is signed in, the built-in Progress sync is switched off
-*in memory only* when it points at the same Tàng Thư server (or is not set
+*in memory only* when it points at the same KeepaPage server (or is not set
 up), so both never fight over the position. Its settings are never touched:
 removing this plugin brings it back exactly as it was. When it synced by
 itself, this plugin does too (auto-fetch and auto-upload are switched on).
@@ -276,7 +276,7 @@ local function nextJob()
     end
     local ok, err = pcall(job, finish)
     if not ok then
-        logger.warn("Tàng Thư: could not start sync", err)
+        logger.warn("KeepaPage: could not start sync", err)
         finish()
     end
 end
@@ -288,7 +288,7 @@ end
 
 function TangThu:background(work, done, finished, quiet)
     local msg = InfoMessage:new{
-        text = "Tàng Thư: syncing…", show_icon = false,
+        text = "KeepaPage: syncing…", show_icon = false,
         modal = false, dismissable = false,
     }
     if not quiet then UIManager:show(msg) end
@@ -297,7 +297,7 @@ function TangThu:background(work, done, finished, quiet)
         local thread = coroutine.create(function() done(result) end)
         local function resume()
             local ok, err = coroutine.resume(thread)
-            if not ok then logger.warn("Tàng Thư: sync result failed", err) end
+            if not ok then logger.warn("KeepaPage: sync result failed", err) end
             if ok and coroutine.status(thread) == "suspended" then
                 UIManager:scheduleIn(0.01, resume)
             else
@@ -310,7 +310,7 @@ end
 
 -- ---- built-in Progress sync ---------------------------------------------------------
 
--- Whether the built-in plugin syncs with this same Tàng Thư server (or is
+-- Whether the built-in plugin syncs with this same KeepaPage server (or is
 -- not set up at all): then this plugin replaces it.
 function TangThu:replacesKOSync()
     local kosync = self.ui.kosync
@@ -324,7 +324,7 @@ function TangThu:takeOverKOSync()
     local kosync = self.ui.kosync
     if not self.ui.document or not kosync or kosync._tangthu or not self:replacesKOSync() then return end
     kosync._tangthu = true
-    -- Whoever synced by itself with Tàng Thư keeps that. Only once: turning
+    -- Whoever synced by itself with KeepaPage keeps that. Only once: turning
     -- it off in this plugin's menu is final.
     local s, own = kosync.settings, self.settings
     if s.auto_sync and s.username and s.userkey and not own.kosync_auto_kept
@@ -350,7 +350,7 @@ function TangThu:takeOverKOSync()
     kosync.getProgress = function(_, _, interactive)
         if interactive then self:pull(true) end
     end
-    logger.info("Tàng Thư: built-in Progress sync is handled by the Tàng Thư plugin")
+    logger.info("KeepaPage: built-in Progress sync is handled by the KeepaPage plugin")
 end
 
 -- ---- HTTP -------------------------------------------------------------------------
@@ -387,8 +387,8 @@ function TangThu:rawRequest(method, path, body, site, username, userkey, timeout
     })
     socketutil:reset_timeout()
     if resp_headers == nil then
-        logger.warn("Tàng Thư: network error", status or code)
-        return nil, "Could not connect to Tàng Thư."
+        logger.warn("KeepaPage: network error", status or code)
+        return nil, "Could not connect to KeepaPage."
     end
     local ok, decoded = pcall(JSON.decode, table.concat(sink))
     if not ok or type(decoded) ~= "table" then decoded = {} end
@@ -452,7 +452,7 @@ function TangThu:signIn(site, username, password, quiet, done)
     site = siteOf(site)
     username = username and util.trim(username):lower()
     if not site or not username or username == "" or not password or password == "" then
-        if not quiet then info("Please enter the Tàng Thư URL, username, and OPDS password.") end
+        if not quiet then info("Please enter the KeepaPage URL, username, and OPDS password.") end
         done(false)
         return
     end
@@ -475,15 +475,15 @@ function TangThu:signIn(site, username, password, quiet, done)
                 self:restoreAccount()
                 self:save()
                 self:takeOverKOSync()
-                if not quiet then info(T("Connected to Tàng Thư: %1 @ %2.", username, hostOf(site))) end
+                if not quiet then info(T("Connected to KeepaPage: %1 @ %2.", username, hostOf(site))) end
                 done(true)
                 return
             end
             if not quiet then
                 if code == 200 then
-                    info("This address is not a Tàng Thư server.")
+                    info("This address is not a KeepaPage server.")
                 elseif code then
-                    info(body.message or T("Tàng Thư returned error %1.", code))
+                    info(body.message or T("KeepaPage returned error %1.", code))
                 else
                     info(body or "Could not run background sync.")
                 end
@@ -493,7 +493,7 @@ function TangThu:signIn(site, username, password, quiet, done)
     end)
 end
 
--- Signs in with the Tàng Thư catalog saved in KOReader's OPDS plugin.
+-- Signs in with the KeepaPage catalog saved in KOReader's OPDS plugin.
 function TangThu:signInFromOPDS(quiet, done)
     local ok, opds = pcall(LuaSettings.open, LuaSettings, DataStorage:getSettingsDir() .. "/opds.lua")
     local servers = ok and opds:readSetting("servers") or {}
@@ -503,8 +503,11 @@ function TangThu:signInFromOPDS(quiet, done)
             i = n
             local server = servers[n]
             local host = type(server.url) == "string" and server.url:match("^https://([%w%.%-:]+)/opds/*$")
-            local named = server.title == "Tàng Thư" or server.title == "Tang Thu"
-            if host and (host:lower() == "read.io.vn" or named) and server.username and server.password then
+            local h = host and host:lower()
+            local title = type(server.title) == "string" and server.title:lower()
+            local known_host = h == "keepapage.com" or h == "read.io.vn"
+            local named = title == "keepapage" or server.title == "Tàng Thư" or title == "tang thu"
+            if host and (known_host or named) and server.username and server.password then
                 self:signIn(server.url, server.username, server.password, true, function(signed)
                     if signed then
                         if not quiet then
@@ -518,7 +521,7 @@ function TangThu:signInFromOPDS(quiet, done)
                 return
             end
         end
-        if not quiet then info("No working Tàng Thư OPDS catalog found in KOReader.") end
+        if not quiet then info("No working KeepaPage OPDS catalog found in KOReader.") end
         if done then done(false) end
     end
     tryNext()
@@ -527,9 +530,9 @@ end
 function TangThu:signInDialog(touchmenu)
     local dialog
     dialog = MultiInputDialog:new{
-        title = "Sign in to Tàng Thư",
+        title = "Sign in to KeepaPage",
         fields = {
-            { text = self.settings.site or "https://", hint = "Tàng Thư URL (https://...)" },
+            { text = self.settings.site or "https://keepapage.com", hint = "KeepaPage URL (https://keepapage.com)" },
             { text = self.settings.username or "", hint = "Username" },
             { text = "", hint = "OPDS password (in Account Settings)", text_type = "password" },
         },
@@ -769,7 +772,7 @@ function TangThu:addHighlight(r)
     if doc.getTextFromXPointers then
         local ok, text = pcall(doc.getTextFromXPointers, doc, r.pos0, r.pos1)
         if ok and type(text) == "string" and squash(text) ~= squash(r.text) then
-            logger.warn("Tàng Thư: highlight text differs in this file, skipped", r.id)
+            logger.warn("KeepaPage: highlight text differs in this file, skipped", r.id)
             return false
         end
     end
@@ -1006,7 +1009,7 @@ function TangThu:handleSync(job, payload, highlights, result)
     if not result or result.error then
         self.last_fetch = nil
         if interactive then
-            toast(result and result.error.message or "Could not sync with Tàng Thư. Please try again.")
+            toast(result and result.error.message or "Could not sync with KeepaPage. Please try again.")
         end
         return
     end
@@ -1035,9 +1038,9 @@ function TangThu:handleSync(job, payload, highlights, result)
         failure = failure or err
     end
     if sent_position and not (job.pull and job.digest) then
-        notices[#notices + 1] = "Reading position uploaded to Tàng Thư."
+        notices[#notices + 1] = "Reading position uploaded to KeepaPage."
     elseif stale_position and interactive and not (job.pull and job.digest) then
-        notices[#notices + 1] = "Tàng Thư already has a newer reading position."
+        notices[#notices + 1] = "KeepaPage already has a newer reading position."
     end
     if sent_position or stale_position then self:save() end
     if interactive and payload.progress and next(self.queue) then
@@ -1084,7 +1087,7 @@ function TangThu:handleSync(job, payload, highlights, result)
                     current and job.pull and self:highlightsOn()) then
                 notices[#notices + 1] = "Highlights updated from web."
             elseif not job.pull then
-                notices[#notices + 1] = "Highlights and notes uploaded to Tàng Thư."
+                notices[#notices + 1] = "Highlights and notes uploaded to KeepaPage."
             end
             if current then Delta.capture(self, job.digest) end
         end
@@ -1100,7 +1103,7 @@ function TangThu:handleSync(job, payload, highlights, result)
     if interactive and failure then
         notices[#notices + 1] = failure.message or "Could not sync all data."
     elseif interactive and #notices == 0 then
-        notices[1] = "Synced with Tàng Thư."
+        notices[1] = "Synced with KeepaPage."
     end
     if #notices > 0 and not job.more and not self.suspended and not shared.sleeping then toast(table.concat(notices, "\n")) end
 end
@@ -1218,7 +1221,7 @@ function TangThu:sync(options)
             if options.interactive and not self.suspended then
                 if job.clock_warning then toast("Check the device clock or use Upload to confirm the position.")
                 elseif next(self.invalid) then toast("Invalid or duplicate highlight. Changes kept locally.")
-                else toast("Synced with Tàng Thư.") end
+                else toast("Synced with KeepaPage.") end
             end
             finish()
             return
@@ -1259,7 +1262,7 @@ end
 
 function TangThu:manualSync(options)
     if not self:signedIn() then
-        info("Please sign in to Tàng Thư first (Tàng Thư menu).")
+        info("Please sign in to KeepaPage first (KeepaPage menu).")
         return true
     end
     local document, session = self.ui.document, shared.session
@@ -1316,7 +1319,7 @@ function TangThu:onReaderReady()
         self:save()
         self:signInFromOPDS(true, function(signed)
             if signed and not self.closed then
-                toast(T("Tàng Thư: signed in (%1).", self.settings.username))
+                toast(T("KeepaPage: signed in (%1).", self.settings.username))
                 self:syncAll()
             end
         end)
@@ -1344,7 +1347,7 @@ function TangThu:checkpoint(closing)
     end)
     self.saving_checkpoint = nil
     if self.checkpoint_dirty then self.checkpoint_dirty = nil; self:save() end
-    if not ok then logger.warn("Tàng Thư: could not checkpoint", err) end
+    if not ok then logger.warn("KeepaPage: could not checkpoint", err) end
 end
 
 function TangThu:onAnnotationsModified()
@@ -1395,9 +1398,9 @@ function TangThu:onCloseWidget()
 end
 
 function TangThu:onDispatcherRegisterActions()
-    Dispatcher:registerAction("tangthu_sync", { category = "none", event = "TangThuSync", title = "Tàng Thư: sync now", general = true })
-    Dispatcher:registerAction("tangthu_push", { category = "none", event = "TangThuPush", title = "Tàng Thư: upload position and highlights", reader = true })
-    Dispatcher:registerAction("tangthu_pull", { category = "none", event = "TangThuPull", title = "Tàng Thư: fetch latest position and highlights", reader = true })
+    Dispatcher:registerAction("tangthu_sync", { category = "none", event = "TangThuSync", title = "KeepaPage: sync now", general = true })
+    Dispatcher:registerAction("tangthu_push", { category = "none", event = "TangThuPush", title = "KeepaPage: upload position and highlights", reader = true })
+    Dispatcher:registerAction("tangthu_pull", { category = "none", event = "TangThuPull", title = "KeepaPage: fetch latest position and highlights", reader = true })
     self:registerStatsActions(Dispatcher)
 end
 
@@ -1527,7 +1530,7 @@ function TangThu:setSyncGesture(gesture_id, touchmenu)
     if conflict then
         local label = syncGestureLabel(gesture_id) or gesture_id
         UIManager:show(ConfirmBox:new{
-            text = T("The \"%1\" gesture is already assigned to another action.\nReplace it with Tàng Thư sync?", label),
+            text = T("The \"%1\" gesture is already assigned to another action.\nReplace it with KeepaPage sync?", label),
             ok_text = "Replace",
             ok_callback = function() self:writeSyncGesture(gesture_id, touchmenu) end,
         })
@@ -1591,7 +1594,7 @@ function TangThu:syncGestureMenu()
         }
     end
     items[#items + 1] = {
-        text = "Tip: assign any other gesture in Gesture manager (Tàng Thư: sync now)",
+        text = "Tip: assign any other gesture in Gesture manager (KeepaPage: sync now)",
         enabled_func = function() return false end,
     }
     return items
@@ -1601,7 +1604,7 @@ end
 
 function TangThu:addToMainMenu(menu_items)
     menu_items.tangthu_sync = {
-        text = "Sync Tàng Thư",
+        text = "Sync KeepaPage",
         sorting_hint = "tools",
         _tangthu_pin = 1,
         callback = function()
@@ -1613,7 +1616,7 @@ function TangThu:addToMainMenu(menu_items)
         end,
     }
     menu_items.tangthu = {
-        text = "Tàng Thư",
+        text = "KeepaPage",
         sorting_hint = "tools",
         _tangthu_pin = 2,
         separator = true,
@@ -1621,7 +1624,7 @@ function TangThu:addToMainMenu(menu_items)
     }
     if self:isTouchDevice() then
         menu_items.tangthu_sync_gesture = {
-            text_func = function() return self:syncGestureMenuTitle("Tàng Thư sync gesture") end,
+            text_func = function() return self:syncGestureMenuTitle("KeepaPage sync gesture") end,
             sorting_hint = "taps_and_gestures",
             sub_item_table_func = function() return self:syncGestureMenu() end,
         }
@@ -1712,8 +1715,8 @@ function TangThu:menu()
         {
             text_func = function()
                 if not self.ui.kosync then return "Built-in Progress sync: unavailable" end
-                if self.ui.kosync._tangthu then return "Built-in Progress sync: handled by Tàng Thư" end
-                if self:replacesKOSync() then return "Built-in Progress sync: will be handled by Tàng Thư when a book opens" end
+                if self.ui.kosync._tangthu then return "Built-in Progress sync: handled by KeepaPage" end
+                if self:replacesKOSync() then return "Built-in Progress sync: will be handled by KeepaPage when a book opens" end
                 return "Built-in Progress sync: using another server, kept active"
             end,
             enabled_func = function() return false end,
@@ -1724,7 +1727,7 @@ function TangThu:menu()
                 if self:signedIn() then
                     return T("Account: %1 @ %2", self.settings.username, hostOf(self.settings.site))
                 end
-                return "Sign in to Tàng Thư…"
+                return "Sign in to KeepaPage…"
             end,
             keep_menu_open = true,
             callback = function(touchmenu) self:signInDialog(touchmenu) end,
@@ -1746,7 +1749,7 @@ function TangThu:menu()
             keep_menu_open = true,
             callback = function(touchmenu)
                 UIManager:show(ConfirmBox:new{
-                    text = "Sign out of Tàng Thư on this device?",
+                    text = "Sign out of KeepaPage on this device?",
                     ok_text = "Sign out",
                     ok_callback = function()
                         self:signOut()

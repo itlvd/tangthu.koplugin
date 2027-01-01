@@ -187,7 +187,7 @@ function M.refresh(force_full, memory_only, quick)
     end)
     conn:close()
     if not ok then
-        logger.warn("Tàng Thư: statistics database not read", err)
+        logger.warn("KeepaPage: statistics database not read", err)
         return false
     end
     if not memory_only then M.save() end
